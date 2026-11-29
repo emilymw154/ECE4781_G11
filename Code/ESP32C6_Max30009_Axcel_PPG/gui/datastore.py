@@ -1,0 +1,504 @@
+"""
+datastore.py - receives packets, keeps the live buffers, logs the CSV,
+detects gaps and runs the once-per-second computed readings.
+
+Time stamps
+  The device stamps every sample with its own millisecond clock. The GUI maps
+  that clock to real (Unix) time with an offset:
+      unix_time = device_ms / 1000 + offset
+  The offset is the SMALLEST (receive_time - device_time) seen over the last
+  minute of status packets. Status packets are sent the moment they are made,
+  so the smallest value is the one with the least radio delay. Using a
+  1-minute window lets the offset follow slow drift between the ESP32 crystal
+  and the PC clock.
+
+Gaps (Bluetooth drops)
+  - Disconnect: the time from the last sample before the drop to the first
+    sample after reconnecting is written as one "gap" row.
+  - Lost packets while connected: the u16 sequence number jumps; a "gap" row
+    records how many packets were lost.
+  - Device restart: the device clock jumps backwards; logged as a gap.
+  Plots break their lines at gaps instead of drawing a straight line across.
+"""
+from __future__ import annotations
+
+import csv
+import os
+import time
+from collections import deque
+from datetime import datetime
+
+import numpy as np
+from PyQt5 import QtCore
+
+import processing as P
+import protocol as pr
+
+CSV_COLUMNS = [
+    "unix_time", "iso_time", "device_ms", "row_type", "mode", "rec_state", "accel_triggered",
+    "ax_mg", "ay_mg", "az_mg", "motion_rms_mg",
+    "hr_bpm", "spo2_pct", "ppg_red", "ppg_ir",
+    "bioz_freq_hz", "bioz_i_counts", "bioz_q_counts", "z_real_ohm", "z_imag_ohm", "z_mag_ohm", "z_phase_deg",
+    "cal_valid", "breath_rate_bpm", "breath_source", "posture", "tilt_deg",
+    "events_total", "nfv_change_pct", "ecw_index", "note",
+]
+
+
+class CsvLogger:
+    """One large CSV of every channel. Rows of different types share the same
+    columns; a row only fills the columns that apply to it (blank otherwise).
+    row_type says what the row is: accel, bioz, sweep, vitals, ppgraw,
+    computed, status, cal, gap, mark, log."""
+
+    def __init__(self):
+        self.f = None
+        self.w = None
+        self.path = ""
+        self.rows = 0
+        self._last_flush = 0.0
+
+    def start(self, folder: str) -> str:
+        self.stop()
+        os.makedirs(folder, exist_ok=True)
+        self.path = os.path.join(folder, datetime.now().strftime("recording_%Y%m%d_%H%M%S.csv"))
+        self.f = open(self.path, "w", newline="")
+        self.w = csv.DictWriter(self.f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
+        self.w.writeheader()
+        self.rows = 0
+        return self.path
+
+    def stop(self):
+        if self.f:
+            self.f.close()
+        self.f = self.w = None
+
+    @property
+    def active(self):
+        return self.w is not None
+
+    def write(self, row: dict):
+        if not self.w:
+            return
+        ut = row.get("unix_time")
+        if ut is not None:
+            row["iso_time"] = datetime.fromtimestamp(ut).isoformat(timespec="milliseconds")
+            row["unix_time"] = f"{ut:.3f}"
+        self.w.writerow(row)
+        self.rows += 1
+        now = time.time()
+        if now - self._last_flush > 1.0:
+            self.f.flush()
+            self._last_flush = now
+
+
+class Ring:
+    """Fixed-length columns (deque per field) with a fast numpy view."""
+
+    def __init__(self, fields, maxlen):
+        self.fields = fields
+        self.d = {f: deque(maxlen=maxlen) for f in fields}
+
+    def append(self, **kw):
+        for f in self.fields:
+            self.d[f].append(kw.get(f, np.nan))
+
+    def arr(self, f, since=None):
+        a = np.fromiter(self.d[f], dtype=float, count=len(self.d[f]))
+        if since is None:
+            return a
+        t = np.fromiter(self.d["t"], dtype=float, count=len(self.d["t"]))
+        return a[t >= since]
+
+    def __len__(self):
+        return len(self.d[self.fields[0]])
+
+    def clear(self):
+        for q in self.d.values():
+            q.clear()
+
+
+class DataStore(QtCore.QObject):
+    status_changed = QtCore.pyqtSignal(object)
+    info_changed = QtCore.pyqtSignal(object)
+    log_message = QtCore.pyqtSignal(str)
+    sweep_done = QtCore.pyqtSignal(object)
+    computed = QtCore.pyqtSignal(object)
+    recording_changed = QtCore.pyqtSignal(str)
+
+    KEEP_S = 900  # seconds of raw data kept in memory for the live plots
+
+    def __init__(self, record_folder: str):
+        super().__init__()
+        self.record_folder = record_folder
+        self.auto_record = True
+        self.log = CsvLogger()
+        self.reset_session()
+
+    # ------------------------------------------------------------- session --
+    def reset_session(self):
+        self.status: pr.Status | None = None
+        self.info: pr.Info | None = None
+        self.cal: dict[int, pr.CalCoef] = {}
+        self.offset = None
+        self._offset_cands = deque(maxlen=60)
+        self.last_seq = None
+        self.last_dev_ms = None
+        self.last_data_unix = None
+        self.pending_gap_from = None
+        self.gaps: list[tuple[float, float]] = []
+        self.lost_packets = 0
+        self.delay_ms = float("nan")
+        n = 200 * self.KEEP_S
+        self.accel = Ring(["t", "x", "y", "z"], n)
+        self.bioz = Ring(["t", "i", "q", "r", "x", "mag", "ph", "moving"], n)
+        self.ppg = Ring(["t", "red", "ir"], 100 * self.KEEP_S)
+        self.motion = Ring(["t", "rms", "thr"], 4 * self.KEEP_S)
+        self.vitals_t, self.hr, self.spo2 = [], [], []
+        self.sweeps: list[dict] = []
+        self._sweep_acc: dict[int, dict] = {}
+        self.trend_t, self.trend_r, self.trend_mag, self.trend_moving, self.trend_posture = [], [], [], [], []
+        self.ecw_t, self.ecw_idx = [], []
+        self.br_t, self.br_val, self.br_src = [], [], []
+        self.posture_t, self.posture_lbl = [], []
+        self.events: list[dict] = []
+        self.desats: list[dict] = []
+        self.marks: list[tuple[float, str]] = []
+        self.latest = dict(hr=None, spo2=None, breath=float("nan"), breath_src="", posture="Unknown",
+                           tilt=float("nan"), z_mag=float("nan"), z_ph=float("nan"), nfv=float("nan"),
+                           ecw=float("nan"), events=0, apneas=0, hypopneas=0, desats=0, hours=0.0)
+        self.session_start = time.time()
+        self.nfv_baseline_r = None
+        self._last_trend = 0.0
+        self._last_events = 0.0
+
+    # --------------------------------------------------------- recording --
+    def start_recording(self):
+        p = self.log.start(self.record_folder)
+        self.recording_changed.emit(p)
+        return p
+
+    def stop_recording(self):
+        self.log.stop()
+        self.recording_changed.emit("")
+
+    def add_mark(self, text: str):
+        t = time.time()
+        self.marks.append((t, text))
+        self._row(t, None, "mark", note=text)
+
+    # ------------------------------------------------------- connection ---
+    def on_connected(self):
+        self.last_seq = None
+        if self.last_data_unix is not None:
+            self.pending_gap_from = self.last_data_unix
+        if self.auto_record and not self.log.active:
+            self.start_recording()
+
+    def on_disconnected(self):
+        self.pending_gap_from = self.last_data_unix
+        self.log_message.emit("Disconnected; the gap will be logged when data resumes")
+
+    # ------------------------------------------------------------ helpers --
+    def to_unix(self, dev_ms):
+        return dev_ms / 1000.0 + (self.offset if self.offset is not None else 0.0)
+
+    def _ctx(self):
+        s = self.status
+        if not s:
+            return {}
+        return dict(mode=pr.MODE_NAMES.get(s.mode, s.mode), rec_state=pr.REC_NAMES.get(s.rec_state, s.rec_state),
+                    accel_triggered=int(s.flag(pr.ST_ACCEL_TRIG)))
+
+    def _row(self, unix_t, dev_ms, row_type, **kw):
+        if not self.log.active:
+            return
+        row = dict(unix_time=unix_t, device_ms=dev_ms if dev_ms is not None else "", row_type=row_type)
+        row.update(self._ctx())
+        row.update(kw)
+        self.log.write(row)
+
+    def _gap(self, start, end, note):
+        self.gaps.append((start, end))
+        self._row(start, None, "gap", note=f"{note}; gap {end - start:.1f} s until "
+                                           f"{datetime.fromtimestamp(end).strftime('%H:%M:%S')}")
+        self.log_message.emit(f"Gap logged: {note} ({end - start:.1f} s)")
+
+    def _mark_data(self, unix_t):
+        if self.pending_gap_from is not None and unix_t > self.pending_gap_from:
+            self._gap(self.pending_gap_from, unix_t, "Bluetooth disconnected")
+            self.pending_gap_from = None
+        self.last_data_unix = max(self.last_data_unix or 0, unix_t)
+
+    # --------------------------------------------------------------- input --
+    def handle_packet(self, data: bytes, recv_unix: float):
+        res = pr.parse(data)
+        if res is None:
+            return
+        h, kind, val = res
+
+        # Device restart: its clock jumped backwards.
+        if self.last_dev_ms is not None and h.t_ms + 5000 < self.last_dev_ms:
+            self.offset = None
+            self._offset_cands.clear()
+            self.pending_gap_from = self.last_data_unix
+            self.last_seq = None
+            self.log_message.emit("Device restarted")
+        self.last_dev_ms = max(self.last_dev_ms or 0, h.t_ms) if self.last_dev_ms is not None else h.t_ms
+
+        # Clock offset from "sent now" packets
+        if kind in ("status", "log", "info", "cal", "vitals", "sweep"):
+            self._offset_cands.append(recv_unix - h.t_ms / 1000.0)
+            self.offset = min(self._offset_cands)
+        elif self.offset is None:
+            self.offset = recv_unix - h.t_ms / 1000.0
+
+        # Lost packets while connected
+        if self.last_seq is not None:
+            lost = (h.seq - self.last_seq - 1) & 0xFFFF
+            if 0 < lost < 5000:
+                self.lost_packets += lost
+                t_gap = self.to_unix(h.t_ms)
+                self._gap(self.last_data_unix or t_gap, t_gap, f"{lost} Bluetooth packet(s) lost")
+        self.last_seq = h.seq
+
+        getattr(self, "_on_" + kind)(h, val, recv_unix)
+
+    def _on_status(self, h, s: pr.Status, recv):
+        changed = self.status is None or (s.mode, s.rec_state, s.flags & ~pr.ST_MOTION_NOW) != (
+            self.status.mode, self.status.rec_state, self.status.flags & ~pr.ST_MOTION_NOW)
+        self.status = s
+        t = self.to_unix(h.t_ms)
+        self.motion.append(t=t, rms=s.motion_rms_mg, thr=s.motion_thr_mg)
+        if changed:
+            self._row(t, h.t_ms, "status", motion_rms_mg=s.motion_rms_mg,
+                      note=f"flags=0x{s.flags:04X} buffer={s.buffer_ms}ms rate={s.sample_hz_set}Hz "
+                           f"thr={s.motion_thr_mg}mg")
+        self.status_changed.emit(s)
+
+    def _on_info(self, h, info: pr.Info, recv):
+        self.info = info
+        self.info_changed.emit(info)
+        self._row(self.to_unix(h.t_ms), h.t_ms, "log",
+                  note=f"INFO fw={info.fw} part=0x{info.part_id:02X} bist_err={info.bist_err} "
+                       f"freqs={[round(f) for f in info.freqs_hz]}")
+
+    def _on_cal(self, h, c: pr.CalCoef, recv):
+        self.cal[c.freq_idx] = c
+        self._row(self.to_unix(h.t_ms), h.t_ms, "cal", bioz_freq_hz=c.freq_hz, cal_valid=int(c.ok),
+                  note=f"rcal={c.rcal_ohm:.2f} Ioff={c.i_off:.3f} Qoff={c.q_off:.3f} Icoef={c.i_coef:.5f} "
+                       f"Qcoef={c.q_coef:.5f} Iph={c.i_ph_deg:.3f} Qph={c.q_ph_deg:.3f}")
+
+    def _on_log(self, h, text, recv):
+        self.log_message.emit(text)
+        self._row(self.to_unix(h.t_ms), h.t_ms, "log", note=text)
+
+    def _delay(self, newest_dev_ms, recv):
+        if self.offset is None:
+            return
+        d = (recv - self.to_unix(newest_dev_ms)) * 1000.0
+        self.delay_ms = d if not np.isfinite(self.delay_ms) else 0.8 * self.delay_ms + 0.2 * d
+
+    def _on_accel(self, h, samples, recv):
+        moving = self.status.flag(pr.ST_MOTION_NOW) if self.status else False
+        for t_ms, x, y, z in samples:
+            t = self.to_unix(t_ms)
+            self._mark_data(t)
+            self.accel.append(t=t, x=x, y=y, z=z)
+            self._row(t, t_ms, "accel", ax_mg=x, ay_mg=y, az_mg=z)
+        if samples:
+            self._delay(samples[-1][0], recv)
+        self._moving_now = moving
+
+    def _z(self, fidx, i_cnt, q_cnt):
+        if not self.info:
+            return i_cnt, q_cnt, float("nan"), float("nan"), float("nan"), float("nan")
+        io = P.counts_to_ohm(i_cnt, self.info.ipk_a, self.info.gain_vv, self.info.vref_v)
+        qo = P.counts_to_ohm(q_cnt, self.info.ipk_a, self.info.gain_vv, self.info.vref_v)
+        r, x, mag, ph = P.apply_calibration(io, qo, self.cal.get(fidx))
+        return io, qo, float(r), float(x), float(mag), float(ph)
+
+    def _freq(self, fidx):
+        if self.info and fidx < len(self.info.freqs_hz):
+            return self.info.freqs_hz[fidx]
+        return float("nan")
+
+    def _on_bioz(self, h, val, recv):
+        fidx, samples = val
+        moving = bool(self.status and self.status.flag(pr.ST_MOTION_NOW))
+        cal_ok = int(bool(self.cal.get(fidx) and self.cal[fidx].ok))
+        f_hz = self._freq(fidx)
+        for t_ms, ic, qc in samples:
+            t = self.to_unix(t_ms)
+            self._mark_data(t)
+            _, _, r, x, mag, ph = self._z(fidx, ic, qc)
+            self.bioz.append(t=t, i=ic, q=qc, r=r, x=x, mag=mag, ph=ph, moving=float(moving))
+            self._row(t, t_ms, "bioz", bioz_freq_hz=f"{f_hz:.0f}", bioz_i_counts=f"{ic:.2f}",
+                      bioz_q_counts=f"{qc:.2f}", z_real_ohm=f"{r:.4f}", z_imag_ohm=f"{x:.4f}",
+                      z_mag_ohm=f"{mag:.4f}", z_phase_deg=f"{ph:.3f}", cal_valid=cal_ok)
+            self.latest["z_mag"], self.latest["z_ph"] = mag, ph
+        if samples:
+            self._delay(samples[-1][0], recv)
+
+    def _on_ppgraw(self, h, samples, recv):
+        for t_ms, red, ir in samples:
+            t = self.to_unix(t_ms)
+            self._mark_data(t)
+            self.ppg.append(t=t, red=red, ir=ir)
+            self._row(t, t_ms, "ppgraw", ppg_red=red, ppg_ir=ir)
+
+    def _on_vitals(self, h, val, recv):
+        hr, spo2 = val
+        t = self.to_unix(h.t_ms)
+        self._mark_data(t)
+        self.vitals_t.append(t)
+        self.hr.append(hr if hr is not None else np.nan)
+        self.spo2.append(spo2 if spo2 is not None else np.nan)
+        self.latest["hr"], self.latest["spo2"] = hr, spo2
+        self._row(t, h.t_ms, "vitals", hr_bpm=hr if hr is not None else "", spo2_pct=spo2 if spo2 is not None else "")
+
+    def _on_sweep(self, h, d, recv):
+        t = self.to_unix(h.t_ms)
+        io, qo, r, x, mag, ph = self._z(d["freq_idx"], d["i"], d["q"])
+        acc = self._sweep_acc.setdefault(d["sweep_id"], dict(t=t, points={}))
+        acc["points"][d["freq_idx"]] = dict(f=d["freq_hz"], r=r, x=x, mag=mag, ph=ph, n=d["n"])
+        self._row(t, h.t_ms, "sweep", bioz_freq_hz=f"{d['freq_hz']:.0f}", bioz_i_counts=f"{d['i']:.2f}",
+                  bioz_q_counts=f"{d['q']:.2f}", z_real_ohm=f"{r:.4f}", z_imag_ohm=f"{x:.4f}",
+                  z_mag_ohm=f"{mag:.4f}", z_phase_deg=f"{ph:.3f}",
+                  cal_valid=int(bool(self.cal.get(d['freq_idx']) and self.cal[d['freq_idx']].ok)),
+                  note=f"sweep {d['sweep_id']} n={d['n']}")
+        if d["last"]:
+            sw = self._sweep_acc.pop(d["sweep_id"])
+            sw["id"] = d["sweep_id"]
+            pts = sw["points"]
+            if pts:
+                lo, hi = pts[min(pts)], pts[max(pts)]
+                if lo["r"] and np.isfinite(lo["r"]) and lo["r"] != 0:
+                    sw["ecw"] = float(P.ecw_fraction_index(lo["r"], hi["r"]))
+                    self.ecw_t.append(sw["t"])
+                    self.ecw_idx.append(sw["ecw"])
+                    self.latest["ecw"] = sw["ecw"]
+            self.sweeps.append(sw)
+            self.sweep_done.emit(sw)
+
+    # ---------------------------------------------------------- computed --
+    def compute(self):
+        """Once per second: breathing rate, posture, trend, events."""
+        now = time.time()
+        if self.last_data_unix is None:
+            return
+        t_end = self.last_data_unix
+        out = {}
+
+        # Posture from the last 2 s of acceleration (gravity = the average)
+        ta = self.accel.arr("t", since=t_end - 2)
+        if len(ta) > 2:
+            gx, gy, gz = (np.nanmean(self.accel.arr(a, since=t_end - 2)) for a in "xyz")
+            lbl, tilt = P.posture_from_gravity(gx, gy, gz)
+            self.latest["posture"], self.latest["tilt"] = lbl, tilt
+            if not self.posture_lbl or self.posture_lbl[-1] != lbl:
+                self.posture_t.append(t_end)
+                self.posture_lbl.append(lbl)
+
+        # Breathing: prefer 50 kHz impedance, else accelerometer
+        rate, src = float("nan"), ""
+        tb = self.bioz.arr("t", since=t_end - 60)
+        if len(tb) > 20 and t_end - tb[-1] < 5:
+            tu, zu, fs = P.uniform_resample(tb, self.bioz.arr("r", since=t_end - 60))
+            if fs > 1:
+                resp = P.respiration_signal(zu, fs)
+                rate, q = P.dominant_rate_bpm(resp[-int(30 * fs):], fs)
+                src = "BioZ" if q >= 3 else ""
+                rate = rate if q >= 3 else float("nan")
+        if not src:
+            ta = self.accel.arr("t", since=t_end - 60)
+            moving = self.status.flag(pr.ST_MOTION_NOW) if self.status else False
+            if len(ta) > 100 and not moving:
+                fs = 1.0 / np.median(np.diff(ta))
+                resp = P.accel_respiration(*(self.accel.arr(a, since=t_end - 60) for a in "xyz"), fs)
+                r2, q = P.dominant_rate_bpm(resp[-int(30 * fs):], fs)
+                if q >= 3:
+                    rate, src = r2, "Accel"
+        self.latest["breath"], self.latest["breath_src"] = rate, src
+        self.br_t.append(t_end)
+        self.br_val.append(rate)
+        self.br_src.append(src)
+
+        # Raw-PPG HR/SpO2 (bare MAX30102 only)
+        tp = self.ppg.arr("t", since=t_end - 10)
+        if len(tp) > 200:
+            fs = 1.0 / np.median(np.diff(tp))
+            hr, spo2 = P.ppg_hr_spo2(self.ppg.arr("red", since=t_end - 10), self.ppg.arr("ir", since=t_end - 10), fs)
+            self.latest["hr"] = None if np.isnan(hr) else round(hr)
+            self.latest["spo2"] = None if np.isnan(spo2) else round(spo2)
+            self.vitals_t.append(t_end)
+            self.hr.append(hr)
+            self.spo2.append(spo2)
+
+        # 10-second impedance trend (motion excluded) -> neck fluid change
+        if now - self._last_trend >= 10:
+            self._last_trend = now
+            tb = self.bioz.arr("t", since=t_end - 10)
+            if len(tb) > 5:
+                still = self.bioz.arr("moving", since=t_end - 10) < 0.5
+                r = self.bioz.arr("r", since=t_end - 10)
+                mag = self.bioz.arr("mag", since=t_end - 10)
+                use = still if still.sum() > 5 else np.ones_like(still, bool)
+                rm = float(np.nanmedian(r[use]))
+                self.trend_t.append(t_end)
+                self.trend_r.append(rm)
+                self.trend_mag.append(float(np.nanmedian(mag[use])))
+                self.trend_moving.append(float(1 - still.mean()))
+                self.trend_posture.append(self.latest["posture"])
+                if self.nfv_baseline_r is None and len(self.trend_r) >= 6:   # first minute = baseline
+                    self.nfv_baseline_r = float(np.nanmedian(self.trend_r[:6]))
+                if self.nfv_baseline_r:
+                    self.latest["nfv"] = float(P.nfv_change_pct(rm, self.nfv_baseline_r))
+
+        # Breathing events on the last 5 minutes, every 5 s
+        if now - self._last_events >= 5:
+            self._last_events = now
+            self._update_events(t_end)
+
+        hrs = max((t_end - self.session_start) / 3600.0, 1e-6)
+        self.latest["hours"] = hrs
+        self._row(t_end, None, "computed", breath_rate_bpm=_fmt(rate), breath_source=src,
+                  posture=self.latest["posture"], tilt_deg=_fmt(self.latest["tilt"]),
+                  events_total=self.latest["events"], nfv_change_pct=_fmt(self.latest["nfv"]),
+                  ecw_index=_fmt(self.latest["ecw"]),
+                  motion_rms_mg=self.status.motion_rms_mg if self.status else "")
+        out.update(self.latest)
+        self.computed.emit(out)
+
+    def _update_events(self, t_end):
+        tb = self.bioz.arr("t", since=t_end - 300)
+        if len(tb) < 50:
+            return
+        tu, ru, fs = P.uniform_resample(tb, self.bioz.arr("r", since=t_end - 300))
+        if fs <= 1 or len(tu) < fs * 60:
+            return
+        resp = P.respiration_signal(ru, fs)
+        vt = np.array(self.vitals_t)
+        vs = np.array(self.spo2, dtype=float)
+        new = P.detect_breathing_events(tu, resp, fs, vt, vs)
+        for ev in new:
+            if ev["end"] > t_end - 2:       # still ongoing, wait until it ends
+                continue
+            if any(abs(ev["start"] - e["start"]) < 5 for e in self.events):
+                continue
+            self.events.append(ev)
+            self._row(ev["start"], None, "computed", note=f"EVENT {ev['kind']} {ev['end'] - ev['start']:.0f} s "
+                                                          f"depth {ev['depth'] * 100:.0f}%")
+            self.log_message.emit(f"Possible {ev['kind']} ({ev['end'] - ev['start']:.0f} s)")
+        if len(vt) > 3:
+            self.desats = P.detect_desaturations(vt, vs)
+        self.latest["apneas"] = sum(e["kind"] == "apnea" for e in self.events)
+        self.latest["hypopneas"] = sum(e["kind"].startswith("hypopnea") for e in self.events)
+        self.latest["events"] = len(self.events)
+        self.latest["desats"] = len(self.desats)
+
+
+def _fmt(v, nd=3):
+    try:
+        return "" if v is None or not np.isfinite(v) else f"{v:.{nd}f}"
+    except TypeError:
+        return v

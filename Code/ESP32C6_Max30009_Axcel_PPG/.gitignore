@@ -1,0 +1,8 @@
+# Test and session recordings stay local (one CSV per recording)
+recordings/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
