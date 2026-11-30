@@ -111,10 +111,76 @@ GUI files (`gui/`):
    You should see status updates, the settings boxes follow the device, and
    setting changes are echoed in the log.
 
-### B. The real wearable (Beetle ESP32-C6)
+### B. The real wearable (Beetle ESP32-C6), step by step
 
-Wire it as in [Wiring](#wiring), flash `ESP32_C6_Demo/ESP32_C6_Demo.ino`, then
-follow [First power-up](#first-power-up).
+1. **Wire it** using [Pin map (all devices)](#pin-map-all-devices) below.
+   Unplug the EV kit's microcontroller ribbon (J3) first. Power off while wiring.
+2. **Arduino IDE, one-time setup** (details in [Arduino IDE setup](#arduino-ide-setup)):
+   - Tools > Board > Boards Manager: install **esp32** by Espressif.
+   - Library Manager: install **DFRobot_BloodOxygen_S** (accept DFRobot_RTU too).
+3. **Upload:**
+   - Plug the Beetle into the PC with a USB-C data cable.
+   - File > Open: `Code/ESP32C6_Max30009_Axcel_PPG/ESP32_C6_Demo/ESP32_C6_Demo.ino`.
+   - Tools > Board > esp32 > **DFRobot Beetle ESP32-C6**.
+   - Tools > **USB CDC On Boot > Enabled**.
+   - Tools > Port: the Beetle's COM port.
+   - Click **Upload** (the right-arrow button).
+   - If the upload can't connect: hold **BOOT**, tap **RST**, release BOOT,
+     upload again, then tap RST once it finishes.
+4. **Check it:** Tools > Serial Monitor at **115200** baud, tap RST. The banner
+   lists each sensor as OK or NOT FOUND (see [First power-up](#first-power-up)).
+   Close the Serial Monitor afterwards.
+5. **Run the GUI** (one-time install, then start it), in Command Prompt:
+   ```
+   cd "C:\...\Code\ESP32C6_Max30009_Axcel_PPG\gui"
+   python -m pip install -r requirements.txt
+   python run_gui.py
+   ```
+   Use your own path to the repo's `gui` folder. The pip line is only needed
+   once per PC.
+6. **Connect:** turn Bluetooth on in Windows (no pairing needed). In the GUI,
+   Source = **Bluetooth (NeckBioZ)**, press **Connect**. The top line shows
+   "Connected to ..." and recording starts automatically to
+   `recordings/recording_<date>_<time>.csv`.
+7. **Safety:** with electrodes on a person, run the laptop on battery (see
+   [Safety notes](#safety-notes-read-first)).
+
+### Pin map (all devices)
+
+Beetle ESP32-C6 (the wearable). Full details and the XIAO C3 pins are in
+[Wiring](#wiring).
+
+| Device | Device pin | Beetle ESP32-C6 pin | Notes |
+|---|---|---|---|
+| MMA8452Q accelerometer | VCC | 3V3 | |
+| | GND | GND | |
+| | SDA | GPIO 19 | I2C, shared with the PPG |
+| | SCL | GPIO 20 | I2C, shared with the PPG |
+| | I1, I2, SA0 | not connected | firmware tries addresses 0x1D, then 0x1C |
+| SEN0344 PPG (MAX30102) | VCC | 3V3 | |
+| | GND | GND | |
+| | SDA | GPIO 19 | address 0x57 |
+| | SCL | GPIO 20 | |
+| | INT | not connected | firmware polls |
+| 1.8 V supply (TCR2LF18 or your 1.8 V converter) | IN | 3V3 | add the input/output capacitors |
+| | GND | GND | |
+| | OUT (1.8 V) | EV kit J1 pin 3, TXB0104 VCCA and OE | **check 1.8 V with a meter before connecting** |
+| TXB0104 level shifter | VCCB | 3V3 | |
+| | VCCA, OE | 1.8 V | |
+| | GND | GND | |
+| | A1 | EV kit J1 pin 13 (SDO) | 1.8 V side |
+| | B1 | GPIO 21 (MISO) | 3.3 V side |
+| MAX30009 EV kit (sensor board) | J1 pin 11 SCLK | GPIO 23 | direct wire |
+| | J1 pin 12 SDI | GPIO 22 | direct wire |
+| | J1 pin 13 SDO | through TXB0104 A1 → B1 → GPIO 21 | never wire SDO straight to the ESP32 |
+| | J2 pin 8 CSB | GPIO 7 | direct wire |
+| | J1 pin 3 | 1.8 V | |
+| | J1 pins 4, 16 | GND | |
+| | J2 pin 6 INT | not connected | firmware polls |
+| | EL1, EL2B, EL3B, EL4 | electrodes | see [Electrodes](#electrodes-4-lead-wet-gel) |
+| Status LED | | GPIO 15 | on-board blue LED |
+
+All grounds are common (Beetle GND, regulator, TXB0104, EV kit, sensors).
 
 ---
 
@@ -613,3 +679,6 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
   logged again for every packet (about once a second) until the new clock
   caught up with the old one, and each of those reset the clock sync. Now a
   restart is detected and logged once.
+- **2026-11-29 v1.0.5:** README: step-by-step Quick start for the Beetle
+  ESP32-C6 (wire, upload, Serial Monitor check, GUI commands, connect) and a
+  single pin map table for every device.
