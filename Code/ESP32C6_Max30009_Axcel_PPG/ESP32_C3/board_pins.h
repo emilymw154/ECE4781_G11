@@ -2,7 +2,7 @@
 //  board_pins.h  -  ESP32_C3: bench-test build for the Seeed XIAO ESP32-C3
 //
 //  Same firmware as ESP32_C6_Demo; only these pins differ. Use it to test
-//  Bluetooth and the GUI at home. Sensors that are not wired are reported as
+//  Bluetooth and the GUI on the bench, no sensors needed. Sensors that are not wired are reported as
 //  "NOT FOUND" and everything else keeps running.
 //
 //  Arduino IDE board: Tools > Board > esp32 > "XIAO_ESP32C3"

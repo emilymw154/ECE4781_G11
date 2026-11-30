@@ -97,7 +97,7 @@ GUI files (`gui/`):
 
 ## Quick start
 
-### A. At home with the XIAO ESP32-C3 (no sensors) or no board at all
+### A. Bench test: XIAO ESP32-C3 (no sensors needed) or no board at all
 
 1. Install the GUI (see [GUI setup](#gui-setup)), then run
    `python run_gui.py --sim`. The simulator acts like a complete device, so
@@ -132,11 +132,11 @@ GUI files (`gui/`):
    Close the Serial Monitor afterwards.
 5. **Run the GUI** (one-time install, then start it), in Command Prompt:
    ```
-   cd "C:\...\Code\ESP32C6_Max30009_Axcel_PPG\gui"
+   cd "<repo>\Code\ESP32C6_Max30009_Axcel_PPG\gui"
    python -m pip install -r requirements.txt
    python run_gui.py
    ```
-   Use your own path to the repo's `gui` folder. The pip line is only needed
+   Replace `<repo>` with the folder you cloned the repository into. The pip line is only needed
    once per PC.
 6. **Connect:** turn Bluetooth on in Windows (no pairing needed). In the GUI,
    Source = **Bluetooth (NeckBioZ)**, press **Connect**. The top line shows
@@ -249,7 +249,7 @@ GND (or leave as the datasheet allows).
 Drive electrodes go outside the sense electrodes (tetrapolar, 4-lead
 measurement), so electrode-skin resistance does not add to the measured value
 (Grimnes & Martinsen 2015). Set the EV kit electrode jumpers (J4-J9) for
-EL1/EL2B/EL3B/EL4 as in your `Pics/BioMUX_settings.png`.
+EL1/EL2B/EL3B/EL4 as in `Pics/BioMUX_settings.png` (repository root).
 
 ### Accelerometer (MMA8452Q breakout, I2C)
 
@@ -682,3 +682,5 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
 - **2026-11-29 v1.0.5:** README: step-by-step Quick start for the Beetle
   ESP32-C6 (wire, upload, Serial Monitor check, GUI commands, connect) and a
   single pin map table for every device.
+- **2026-11-29 v1.0.6:** Docs: neutral wording (XIAO ESP32-C3 described as a
+  bench-test build; generic `<repo>` path in the Quick start).
