@@ -605,3 +605,7 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
   (YYYY-MM-DD) and `time` (HH:MM:SS.mmm, local), replacing `unix_time`,
   `iso_time` and `device_ms`. The Offline tab reads new and old files, and its
   exported result and events files use date and time too.
+- **2026-11-29 v1.0.4:** GUI: after a device restart, "Device restarted" was
+  logged again for every packet (about once a second) until the new clock
+  caught up with the old one, and each of those reset the clock sync. Now a
+  restart is detected and logged once.

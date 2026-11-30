@@ -249,7 +249,9 @@ class DataStore(QtCore.QObject):
             self.pending_gap_from = self.last_data_unix
             self.last_seq = None
             self.log_message.emit("Device restarted")
-        self.last_dev_ms = max(self.last_dev_ms or 0, h.t_ms) if self.last_dev_ms is not None else h.t_ms
+            self.last_dev_ms = h.t_ms       # start tracking the new clock (else every packet looks like a restart)
+        else:
+            self.last_dev_ms = h.t_ms if self.last_dev_ms is None else max(self.last_dev_ms, h.t_ms)
 
         # Clock offset from "sent now" packets
         if kind in ("status", "log", "info", "cal", "vitals", "sweep"):
