@@ -591,3 +591,7 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
   plot uses fixed 5/10/20/50/100/200 kHz ticks instead of overlapping
   automatic log ticks; sweep table shows all 4 frequencies without scrolling.
   Added `.gitignore` (recordings/, Python caches) and the self-test command.
+- **2026-11-29 v1.0.2:** GUI: the Home Bluetooth tile now updates on its own
+  (Connected / Disconnected, or "no sensor data received yet") instead of
+  waiting for sensor data, so it works with a board that has no sensors
+  attached. Empty trend plots show the current clock time instead of 19:00:00.

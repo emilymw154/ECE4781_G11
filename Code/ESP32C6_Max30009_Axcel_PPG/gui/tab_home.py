@@ -275,6 +275,27 @@ class HomeTab(QtWidgets.QWidget):
                                  f"{'MOVING' if mv else 'still'}; {s.motion_events} motion events",
                                  "#d62728" if mv else None)
 
+    def refresh(self):
+        """Called by the main window every 100 ms while Home is visible. The
+        Bluetooth tile is updated here, not in on_computed, because on_computed
+        only runs once sensor data arrives (a board with no sensors never sends any)."""
+        st = self.store
+        if self.app.link_connected():
+            lk, color = "Connected", None
+            if st.last_data_unix is None:
+                sub = "no sensor data received yet"
+            else:
+                sub = (f"delay {fnum(st.delay_ms, 0)} ms; {st.lost_packets} packets lost; "
+                       f"{len(st.gaps)} gaps logged")
+        else:
+            lk, color = "Disconnected", "#d62728"
+            sub = f"{st.lost_packets} packets lost; {len(st.gaps)} gaps logged"
+        self.tiles["link"].set(lk, sub, color)
+        if not st.trend_t:
+            # nothing plotted yet: show the last window of real clock time, not 1970
+            now = time.time()
+            self.p_trend.setXRange(now - min(self.win.currentData(), 3600), now, padding=0)
+
     def on_computed(self, d):
         st = self.store
         self.tiles["hr"].set(fnum(d["hr"], 0))
@@ -289,9 +310,6 @@ class HomeTab(QtWidgets.QWidget):
         self.tiles["z"].set(fnum(d["z_mag"], 2), f"phase {fnum(d['z_ph'], 2)} deg")
         self.tiles["nfv"].set(fnum(d["nfv"], 2), "positive = more fluid")
         self.tiles["ecw"].set(fnum(d["ecw"], 3), "from the last sweep")
-        lk = "Connected" if self.app.link_connected() else "Disconnected"
-        self.tiles["link"].set(lk, f"delay {fnum(st.delay_ms, 0)} ms; {st.lost_packets} packets lost; "
-                               f"{len(st.gaps)} gaps logged", None if lk == "Connected" else "#d62728")
 
         # plots
         t = np.array(st.trend_t)
