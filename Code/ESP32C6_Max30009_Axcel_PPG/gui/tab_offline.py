@@ -19,6 +19,8 @@ import pandas as pd
 import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
+from datastore import date_time_str
+
 import offline_methods as OM
 from plots import Regions, curve, make_plot, set_curve
 
@@ -291,12 +293,14 @@ class OfflineTab(QtWidgets.QWidget):
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Export result", "processed.csv", "CSV (*.csv)")
         if not path:
             return
-        d = {"unix_time": t, "input": x}
+        dts = [date_time_str(v) for v in t]
+        d = {"date": [a for a, _ in dts], "time": [b for _, b in dts], "input": x}
         if y is not None:
             d["output"] = y
         d.update({k: v for k, v in res.extra.items()})
         pd.DataFrame(d).to_csv(path, index=False, float_format="%.6g")
         if res.events:
-            pd.DataFrame(res.events, columns=["start_unix", "end_unix", "kind"]).to_csv(
+            ev = [(*date_time_str(a), date_time_str(b)[1], round(b - a, 1), k) for a, b, k in res.events]
+            pd.DataFrame(ev, columns=["date", "start_time", "end_time", "duration_s", "kind"]).to_csv(
                 os.path.splitext(path)[0] + "_events.csv", index=False)
         self.out.appendPlainText(f"Exported {path}")

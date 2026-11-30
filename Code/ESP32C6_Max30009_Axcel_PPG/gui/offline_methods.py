@@ -19,6 +19,8 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from datetime import datetime
+
 import numpy as np
 import pandas as pd
 from scipy import signal
@@ -55,13 +57,34 @@ CHANNELS = {
 }
 
 
+def local_to_unix(date: pd.Series, tod: pd.Series) -> pd.Series:
+    """CSV date + time columns (local wall-clock time) -> Unix seconds, the
+    inverse of datastore.date_time_str. Uses the PC's time zone rules, so a
+    recording across a daylight-saving change still lines up."""
+    dt = pd.to_datetime(date.astype(str) + " " + tod.astype(str), format="%Y-%m-%d %H:%M:%S.%f",
+                        errors="coerce")
+    naive = (dt - pd.Timestamp("1970-01-01")) / pd.Timedelta(seconds=1)   # local time read as if UTC
+    out = pd.Series(np.nan, index=dt.index)
+    ok = dt.notna()
+    if ok.any():
+        # UTC offset (s) for each row; usually one value, so do it per unique hour
+        hours = dt[ok].dt.floor("h")
+        off = {h: datetime(h.year, h.month, h.day, h.hour).astimezone().utcoffset().total_seconds()
+               for h in hours.unique()}
+        out[ok] = naive[ok] - hours.map(off)
+    return out
+
+
 class Recording:
     """A loaded CSV, split into channels of (time, value)."""
 
     def __init__(self, path: str):
         self.path = path
-        df = pd.read_csv(path, low_memory=False)
-        df["unix_time"] = pd.to_numeric(df["unix_time"], errors="coerce")
+        df = pd.read_csv(path, low_memory=False, dtype={"date": str, "time": str})
+        if "unix_time" in df:           # recordings made before v1.0.3
+            df["unix_time"] = pd.to_numeric(df["unix_time"], errors="coerce")
+        else:
+            df["unix_time"] = local_to_unix(df["date"], df["time"])
         self.df = df
         self.t0 = float(df["unix_time"].min())
         self.channels: dict[str, tuple[np.ndarray, np.ndarray]] = {}

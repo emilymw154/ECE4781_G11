@@ -35,13 +35,20 @@ import processing as P
 import protocol as pr
 
 CSV_COLUMNS = [
-    "unix_time", "iso_time", "device_ms", "row_type", "mode", "rec_state", "accel_triggered",
+    "date", "time", "row_type", "mode", "rec_state", "accel_triggered",
     "ax_mg", "ay_mg", "az_mg", "motion_rms_mg",
     "hr_bpm", "spo2_pct", "ppg_red", "ppg_ir",
     "bioz_freq_hz", "bioz_i_counts", "bioz_q_counts", "z_real_ohm", "z_imag_ohm", "z_mag_ohm", "z_phase_deg",
     "cal_valid", "breath_rate_bpm", "breath_source", "posture", "tilt_deg",
     "events_total", "nfv_change_pct", "ecw_index", "note",
 ]
+
+
+def date_time_str(ut: float):
+    """Unix time -> ("YYYY-mm-dd", "HH:MM:SS.mmm") in local time (the CSV's
+    date and time columns)."""
+    d = datetime.fromtimestamp(ut)
+    return d.strftime("%Y-%m-%d"), d.strftime("%H:%M:%S.%f")[:-3]
 
 
 class CsvLogger:
@@ -81,8 +88,7 @@ class CsvLogger:
             return
         ut = row.get("unix_time")
         if ut is not None:
-            row["iso_time"] = datetime.fromtimestamp(ut).isoformat(timespec="milliseconds")
-            row["unix_time"] = f"{ut:.3f}"
+            row["date"], row["time"] = date_time_str(ut)
         self.w.writerow(row)
         self.rows += 1
         now = time.time()

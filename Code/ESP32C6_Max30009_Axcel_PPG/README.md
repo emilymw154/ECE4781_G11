@@ -440,8 +440,8 @@ row has the same columns; a row fills only the columns that apply.
 
 | Column | Meaning |
 |---|---|
-| unix_time, iso_time | PC time of the sample (device clock mapped to PC time) |
-| device_ms | Device clock (ms since boot) |
+| date | Local date of the sample, `YYYY-MM-DD` (device clock mapped to PC time) |
+| time | Local time of the sample, `HH:MM:SS.mmm` (milliseconds) |
 | row_type | accel, bioz, sweep, vitals, ppgraw, computed, status, cal, gap, mark, log |
 | mode, rec_state | Demo/Use; Demo/Idle/Scheduled/Triggered |
 | accel_triggered | 1 while the recording was started by motion (Use mode) |
@@ -458,6 +458,12 @@ row has the same columns; a row fills only the columns that apply.
 | events_total | Breathing events so far |
 | nfv_change_pct, ecw_index | Neck fluid change %, extracellular fluid index |
 | note | Gap description, marks, calibration coefficients, log messages, events |
+
+Excel tip: Excel may hide the milliseconds in the `time` column. Select the
+column, Format Cells > Custom, and type `hh:mm:ss.000` to show them.
+Recordings made before v1.0.3 have `unix_time, iso_time, device_ms` instead;
+the Offline tab reads both formats. The Offline tab's exported result also
+uses `date` and `time` columns.
 
 At 50 Hz the file grows by roughly 100 rows/s (about 50 MB per hour).
 
@@ -595,3 +601,7 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
   (Connected / Disconnected, or "no sensor data received yet") instead of
   waiting for sensor data, so it works with a board that has no sensors
   attached. Empty trend plots show the current clock time instead of 19:00:00.
+- **2026-11-29 v1.0.3:** recording CSV time is now two columns, `date`
+  (YYYY-MM-DD) and `time` (HH:MM:SS.mmm, local), replacing `unix_time`,
+  `iso_time` and `device_ms`. The Offline tab reads new and old files, and its
+  exported result and events files use date and time too.
