@@ -1,0 +1,31 @@
+﻿% Device, Address (hex), Name, Value (hex)
+MAX30009, 0h, Status 1, 0h
+MAX30009, 1h, Status 2, 0h
+MAX30009, 10h, System Sync, 0h
+MAX30009, 11h, System Configuration 1, 2h
+MAX30009, 12h, Pin Functional Configuration, 4h
+MAX30009, 13h, Output Pin Configuration, 0h
+MAX30009, 14h, I2C Broadcast Address, 0h
+MAX30009, 17h, PLL Configuration 1, 53h
+MAX30009, 18h, PLL Configuration 2, FFh
+MAX30009, 19h, PLL Configuration 3, 1h
+MAX30009, 1Ah, PLL Configuration 4, 20h
+MAX30009, 20h, BioZ Configuration 1, F7h
+MAX30009, 21h, BioZ Configuration 2, 20h
+MAX30009, 22h, BioZ Configuration 3, 28h
+MAX30009, 23h, BioZ Configuration 4, 0h
+MAX30009, 24h, BioZ Configuration 5, 33h
+MAX30009, 25h, BioZ Configuration 6, CAh
+MAX30009, 26h, BIOZ Low Threshold, 0h
+MAX30009, 27h, BIOZ High Threshold, FFh
+MAX30009, 28h, BioZ Configuration 7, 2h
+MAX30009, 41h, BioZ Mux Configuration 1, 6h
+MAX30009, 42h, BioZ Mux Configuration 2, 1h
+MAX30009, 43h, BioZ Mux Configuration 3, A0h
+MAX30009, 44h, BioZ Mux Configuration 4, EFh
+MAX30009, 50h, DC Leads Configuration, 0h
+MAX30009, 51h, DC Lead Detect Threshold, 0h
+MAX30009, 58h, Lead Bias Configuration 1, 7h
+MAX30009, 80h, Interrupt Enable 1, 80h
+MAX30009, 81h, Interrupt Enable 2, 0h
+MAX30009, FFh, Part ID, 42h
