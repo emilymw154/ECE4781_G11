@@ -549,6 +549,7 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
 | `ELECTRODE OFF?` | Drive electrodes (EL1, EL4) contact; jumper settings |
 | GUI can't find device | Bluetooth on; only one GUI connected at a time; device advertising (LED off = waiting) |
 | Lines break often | Increase buffer time (fewer, larger packets) or move closer |
+| `ModuleNotFoundError: No module named 'PyQt5'` (or numpy, bleak, ...) | The GUI's Python packages aren't installed for the Python you ran. In the `gui` folder: `python -m pip install --user -r requirements.txt`, then `python run_gui.py` |
 | XIAO boots into download mode | Unplug D9 (MISO) during reset (strapping pin) |
 
 ---
