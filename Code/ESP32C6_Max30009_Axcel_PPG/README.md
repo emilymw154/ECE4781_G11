@@ -7,8 +7,10 @@ PC over Bluetooth LE.
 
 Status: compiled for both boards on ESP32 Arduino cores 3.3.x and 4.0.x
 (cloud: 3.3.13 and 4.0.0; Windows Arduino IDE: 3.3.4), and the GUI was tested
-end to end against the built-in simulator on Windows (Python 3.11). **Nothing has been
-tested on the real hardware yet.** The first hardware run is yours; start with
+end to end against the built-in simulator on Windows (Python 3.11). The
+Bluetooth link was tested with a bare XIAO ESP32-C3 (no sensors wired): it
+connects, sends status, and takes settings from the GUI. **No sensor has been
+tested on real hardware yet.** For the first run with sensors, start with
 the checklist in [First power-up](#first-power-up).
 
 ---
@@ -54,7 +56,8 @@ the checklist in [First power-up](#first-power-up).
 | `ESP32_C6_Demo/` | Firmware for the real wearable: **DFRobot Beetle ESP32-C6** |
 | `ESP32_C3/` | Same firmware for bench tests on a **Seeed XIAO ESP32-C3** (only `board_pins.h` differs) |
 | `gui/` | Python GUI (PyQt5 + pyqtgraph), Bluetooth link, simulator, processing |
-| `recordings/` | Default folder for recorded CSV files (created on first recording) |
+| `recordings/` | Default folder for recorded CSV files (created on first recording; not in git, see `.gitignore`) |
+| `.gitignore` | Keeps `recordings/` and Python caches out of the repository |
 | `README.md` | This file. Kept up to date with every change. |
 
 Firmware files (identical in both sketch folders except `board_pins.h`):
@@ -467,7 +470,8 @@ uses `date` and `time` columns.
 
 At 50 Hz the file grows by roughly 100 rows/s (about 50 MB per hour).
 
-**Time stamps:** unix_time = device_ms / 1000 + offset, where the offset is the
+**Time stamps:** PC time = device clock (ms since boot) / 1000 + offset, written
+to the CSV as `date` and `time`. The offset is the
 smallest (receive time − device time) over the last 60 status packets. Status
 packets are sent the moment they are made, so the smallest value is the one
 with the least radio delay; the 1-minute window follows slow clock drift
