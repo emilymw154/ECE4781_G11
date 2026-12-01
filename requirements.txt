@@ -1,0 +1,7 @@
+PyQt5>=5.15
+pyqtgraph>=0.13
+numpy>=1.24
+scipy>=1.10
+pandas>=2.0
+PyWavelets>=1.4
+bleak>=0.22
