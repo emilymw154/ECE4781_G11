@@ -234,6 +234,8 @@ class DataStore(QtCore.QObject):
         # neck size for the Gavrilovic NFV equation (cm); kept across sessions
         self.neck_len_cm = getattr(self, "neck_len_cm", 0.0)
         self.neck_circ_cm = getattr(self, "neck_circ_cm", 0.0)
+        # SpO2 = A - 25 R; A comes from the Calibration tab (110 = uncalibrated)
+        self.spo2_a = getattr(self, "spo2_a", P.SPO2_A_DEFAULT)
         self._last_trend = 0.0
         self._last_events = 0.0
 
@@ -252,6 +254,20 @@ class DataStore(QtCore.QObject):
         self.neck_len_cm, self.neck_circ_cm = float(length_cm), float(circ_cm)
         self._row(time.time(), None, "log",
                   note=f"neck size L={self.neck_len_cm:.1f} cm C={self.neck_circ_cm:.1f} cm (NFV, Gavrilovic 2015)")
+
+    def set_spo2_intercept(self, a: float):
+        """Apply the SpO2 offset calibration (A in SpO2 = A - 25 R) to live SpO2."""
+        self.spo2_a = float(a)
+        self._row(time.time(), None, "log", note=f"SpO2 calibration A={self.spo2_a:.3f} (SpO2 = A - 25 R)")
+
+    def recompute_derived(self):
+        """Re-apply current settings (neck size) to the latest values now,
+        instead of waiting for the next 10 s trend point. Used by Refresh."""
+        if self.trend_r:
+            rm = self.trend_r[-1]
+            self.latest["nfv_ml"] = float(P.nfv_ml(rm, self.neck_len_cm, self.neck_circ_cm))
+            if self.nfv_baseline_r:
+                self.latest["nfv"] = float(P.nfv_change_pct(rm, self.nfv_baseline_r))
 
     def add_mark(self, text: str):
         t = time.time()
@@ -501,7 +517,8 @@ class DataStore(QtCore.QObject):
         tp = self.ppg.arr("t", since=t_end - 10)
         if len(tp) > 200:
             fs = 1.0 / np.median(np.diff(tp))
-            hr, spo2 = P.ppg_hr_spo2(self.ppg.arr("red", since=t_end - 10), self.ppg.arr("ir", since=t_end - 10), fs)
+            hr, spo2 = P.ppg_hr_spo2(self.ppg.arr("red", since=t_end - 10), self.ppg.arr("ir", since=t_end - 10), fs,
+                                     spo2_a=self.spo2_a)
             self.latest["hr"] = None if np.isnan(hr) else round(hr)
             self.latest["spo2"] = None if np.isnan(spo2) else round(spo2)
             self.vitals_t.append(t_end)

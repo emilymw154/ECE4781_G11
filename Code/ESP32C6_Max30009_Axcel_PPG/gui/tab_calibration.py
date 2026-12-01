@@ -23,7 +23,7 @@ class CalibrationTab(QtWidgets.QWidget):
         super().__init__()
         self.store = app.store
         self.rows = []
-        self.model = None  # (intercept, slope), experimental only
+        self.model = None  # (A, -25): offset-calibrated SpO2 = A - 25 R
         root = QtWidgets.QVBoxLayout(self)
 
         note = QtWidgets.QLabel(
@@ -56,8 +56,11 @@ class CalibrationTab(QtWidgets.QWidget):
         self.save = QtWidgets.QPushButton("Save live paired reading"); self.save.clicked.connect(self.add_pair)
         self.load = QtWidgets.QPushButton("Analyze recording CSV…"); self.load.clicked.connect(self.analyze_recording)
         self.export = QtWidgets.QPushButton("Export comparison CSV…"); self.export.clicked.connect(self.export_csv)
-        self.fit = QtWidgets.QPushButton("Fit experimental SpO₂ model"); self.fit.clicked.connect(self.fit_model)
-        for b in (self.save, self.load, self.export, self.fit):
+        self.fit = QtWidgets.QPushButton("Calibrate SpO₂ offset"); self.fit.clicked.connect(self.fit_model)
+        self.fit.setToolTip("Uses every paired reading in the table (one is enough). Keeps the slope 25 and "
+                            "sets the intercept A so the neck SpO₂ matches the finger oximeter on average.")
+        self.reset_cal = QtWidgets.QPushButton("Reset to uncalibrated"); self.reset_cal.clicked.connect(self.reset_model)
+        for b in (self.save, self.load, self.export, self.fit, self.reset_cal):
             actions.addWidget(b)
         actions.addStretch(1)
 
@@ -79,7 +82,8 @@ class CalibrationTab(QtWidgets.QWidget):
         self.summary = QtWidgets.QLabel("Comparison summary: no paired readings loaded.")
         root.addWidget(self.summary)
         self.model_label = QtWidgets.QLabel(
-            "* Calibration model: not fitted. The default 110 − 25R mapping is an uncalibrated empirical estimate."
+            "* Not calibrated: SpO₂ = 110 − 25 R (textbook mapping, uncalibrated). Save one or more paired "
+            "readings, then press Calibrate SpO₂ offset."
         )
         self.model_label.setWordWrap(True)
         root.addWidget(self.model_label)
@@ -96,7 +100,7 @@ class CalibrationTab(QtWidgets.QWidget):
     def _calculate(self, red, ir, fs):
         if len(red) < int(fs * 8) or len(ir) != len(red):
             return float('nan'), float('nan'), float('nan'), 0.0
-        hr, spo2 = P.ppg_hr_spo2(red, ir, fs)
+        hr, spo2 = P.ppg_hr_spo2(red, ir, fs)          # raw column: always the uncalibrated 110 - 25 R
         ratio = self._ratio(red, ir, fs)
         # Simple pulsatile fraction indicator, not a validated SQI.
         ir_ac = P.butter_filter(ir, fs, 0.7, 3.5)
@@ -235,22 +239,38 @@ class CalibrationTab(QtWidgets.QWidget):
         self.summary.setText(f"{len(self.rows)} paired rows | {hr_txt} | {sp_txt}")
 
     def fit_model(self):
+        """One-point offset calibration: SpO2 = A - 25 R, A = mean(finger + 25 R).
+        Needs one or more paired readings; no SpO2 range is required."""
         valid = [r for r in self.rows if np.isfinite(r['ratio_r']) and np.isfinite(r['finger_spo2'])]
-        if len(valid) < 10 or (max(r['finger_spo2'] for r in valid) - min(r['finger_spo2'] for r in valid)) < 4:
-            QtWidgets.QMessageBox.warning(
-                self, "Not enough calibration range",
-                "Calibration is blocked: need at least 10 paired samples spanning at least 4 percentage points "
-                "of reference SpO₂. The supplied recording spans only 97–98%, so it cannot support a meaningful fit. "
-                "Do not interpret the raw ratio-of-ratios conversion as calibrated."
-            )
+        if not valid:
+            QtWidgets.QMessageBox.warning(self, "No paired readings",
+                                          "Save a live paired reading or analyze a recording first.")
             return
-        x = np.asarray([r['ratio_r'] for r in valid]); y = np.asarray([r['finger_spo2'] for r in valid])
-        slope, intercept = np.polyfit(x, y, 1)
-        self.model = (float(intercept), float(slope))
+        a = P.spo2_offset_calibration([r['ratio_r'] for r in valid], [r['finger_spo2'] for r in valid])
+        self.apply_model(a)
+
+    def apply_model(self, a):
+        self.model = (float(a), -P.SPO2_B)
+        self.store.set_spo2_intercept(a)
+        n = sum(1 for r in self.rows if np.isfinite(r['ratio_r']) and np.isfinite(r['finger_spo2']))
+        for k, row in enumerate(self.rows):           # update the table's calibrated column
+            ratio = row['ratio_r']
+            row['neck_spo2_cal'] = a - P.SPO2_B * ratio if np.isfinite(ratio) else np.nan
+            v = row['neck_spo2_cal']
+            self.table.setItem(k, 6, QtWidgets.QTableWidgetItem('--' if not np.isfinite(v) else f'{v:.2f}'))
         self.model_label.setText(
-            f"Experimental fit only: SpO₂ = {intercept:.3f} + ({slope:.3f} × R), N={len(valid)}. "
-            "Not clinically calibrated; independent validation is required."
-        )
+            f"Offset calibration applied to live SpO₂: SpO₂ = {a:.2f} − 25 × R (was 110 − 25 R)"
+            + (f", from {n} paired reading(s)." if n else ".")
+            + " Corrects this placement's constant bias near the measured SpO₂; the slope is not calibrated. "
+            "Press Save to keep it for the next launch.")
+
+    def reset_model(self):
+        self.model = None
+        self.store.set_spo2_intercept(P.SPO2_A_DEFAULT)
+        for k, row in enumerate(self.rows):
+            row['neck_spo2_cal'] = np.nan
+            self.table.setItem(k, 6, QtWidgets.QTableWidgetItem('--'))
+        self.model_label.setText("* Not calibrated: SpO₂ = 110 − 25 R (textbook mapping, uncalibrated).")
 
     def export_csv(self):
         if not self.rows:

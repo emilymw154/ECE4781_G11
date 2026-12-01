@@ -9,13 +9,19 @@ The Calibration tab supports two workflows:
 
 The firmware's MAX30102 sample rate is 100 Hz (`MAX30102_SAMPLE_HZ` in `ESP32_C6_Demo/config.h`). The current CSV logs wall-clock timestamps to whole seconds, so retrospective pairing is approximate (up to roughly one second of timestamp quantization). For future data collections, log sample timestamps with millisecond precision and mark the exact time each finger reading is observed.
 
-## SpO2 calibration limitations
+## SpO2 calibration (offset only)
 
-The current raw algorithm uses
+The raw algorithm uses
 
-`R = (AC_red / DC_red) / (AC_IR / DC_IR)`
+`R = (AC_red / DC_red) / (AC_IR / DC_IR)`,   `SpO2 = A - 25 R`
 
-and the provisional empirical mapping `SpO2 = 110 - 25R`. This mapping is not calibrated for this MAX30102 placement at the neck and must be treated as an uncalibrated research estimate. The GUI blocks a linear experimental fit unless there are at least 10 paired points spanning at least 4 percentage points of reference SpO2. This is a conservative usability guard, not a clinical validation criterion. Do not induce desaturation to obtain a wider range. Any broader-range calibration requires an approved, supervised protocol and independent validation.
+with the textbook intercept `A = 110` until calibrated. **Calibrate SpO₂ offset** keeps the slope at 25 and sets
+
+`A = mean(SpO2_finger + 25 R)`
+
+over every paired reading in the table. One paired reading is enough and no range of SpO2 values is needed, so it works at normal resting SpO2 (e.g. 97–98 %). The new A is applied to the live SpO2 immediately; press **Save settings** to keep it for the next launch, **Reset to uncalibrated** to go back to 110.
+
+This removes the constant bias of this sensor and neck placement near the SpO2 level that was measured. It does not calibrate the slope, so errors at lower SpO2 remain unknown. Treat neck SpO2 as an uncalibrated research estimate. Do not induce desaturation to obtain a wider range.
 
 ## Supplied recording analysis
 

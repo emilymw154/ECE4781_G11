@@ -477,7 +477,27 @@ def ecw_fraction_index(r_low, r_high):
 # ============================================================================
 
 
-def ppg_hr_spo2(red, ir, fs: float):
+SPO2_A_DEFAULT = 110.0   # textbook intercept of SpO2 = A - B R (uncalibrated)
+SPO2_B = 25.0            # textbook slope; kept fixed by the one-point offset calibration
+
+
+def spo2_offset_calibration(ratios, finger_spo2):
+    """One-point (offset) SpO2 calibration for SpO2 = A - B R with B = 25 fixed.
+
+        A = mean( SpO2_finger + B R )      over every paired reading
+
+    Works from a single paired reading and does not need a range of SpO2
+    values (a full slope fit would need readings spread over several %,
+    which cannot be produced safely in healthy volunteers). It removes this
+    sensor/placement's constant bias at the measured SpO2 level; it cannot
+    correct a wrong slope. Returns NaN if there is no valid pair."""
+    r = np.asarray(ratios, float)
+    s = np.asarray(finger_spo2, float)
+    ok = np.isfinite(r) & np.isfinite(s)
+    return float(np.mean(s[ok] + SPO2_B * r[ok])) if ok.any() else float("nan")
+
+
+def ppg_hr_spo2(red, ir, fs: float, spo2_a: float = SPO2_A_DEFAULT):
     """Heart rate and SpO2 from raw red/IR light.
 
     Heart rate: band-pass 0.7 - 3.5 Hz (42 - 210 beats/min, close to the
@@ -496,5 +516,5 @@ def ppg_hr_spo2(red, ir, fs: float):
     red_ac = butter_filter(red, fs, 0.7, 3.5)
     hr, q = dominant_rate_bpm(ir_ac, fs, band=(0.7, 3.5))
     r = (np.std(red_ac) / np.mean(red)) / (np.std(ir_ac) / np.mean(ir) + 1e-12)
-    spo2 = float(np.clip(110 - 25 * r, 0, 100))
+    spo2 = float(np.clip(spo2_a - SPO2_B * r, 0, 100))
     return (hr if q > 2 else float("nan")), spo2

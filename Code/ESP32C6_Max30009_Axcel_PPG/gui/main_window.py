@@ -10,6 +10,7 @@ the timers that drive computing and plotting.
 from __future__ import annotations
 
 import os
+import time
 
 from PyQt5 import QtCore, QtWidgets
 
@@ -17,6 +18,7 @@ from ble_worker import BleWorker
 from datastore import DataStore
 from simulator import Simulator
 import equations
+from processing import SPO2_A_DEFAULT as P_SPO2_A
 from tab_calibration import CalibrationTab
 from tab_compensated import CompensatedTab
 from tab_computed import ComputedTab
@@ -97,12 +99,29 @@ class MainWindow(QtWidgets.QMainWindow):
                         (self.comp, "Compensated"), (self.offline, "Offline"), (self.calibration, "Calibration"),
                         (self.math, "Math")):
             self.tabs.addTab(_fit(w), name)
-        eq_box = QtWidgets.QCheckBox("Show equations beside plots")
-        eq_box.setChecked(True)
-        eq_box.toggled.connect(equations.set_panels_visible)
-        self.tabs.setCornerWidget(eq_box, QtCore.Qt.TopRightCorner)
+        # Tab-bar corner: Refresh, Save, equations switch
+        corner = QtWidgets.QWidget()
+        ch = QtWidgets.QHBoxLayout(corner)
+        ch.setContentsMargins(0, 0, 4, 0)
+        self.btn_refresh = QtWidgets.QPushButton("Refresh")
+        self.btn_refresh.setToolTip("Re-apply every setting now and redraw all tabs (also re-draws paused "
+                                    "plots and re-computes the Compensated tab), instead of waiting for "
+                                    "the next update.")
+        self.btn_refresh.clicked.connect(self.refresh_all)
+        self.btn_save = QtWidgets.QPushButton("Save settings")
+        self.btn_save.setToolTip("Keep the current settings for the next launch: neck size, SpO2 calibration, "
+                                 "plot windows, auto-start recording, equation panels.")
+        self.btn_save.clicked.connect(self.save_settings)
+        self.eq_box = QtWidgets.QCheckBox("Show equations")
+        self.eq_box.setChecked(True)
+        self.eq_box.toggled.connect(equations.set_panels_visible)
+        for wdg in (self.btn_refresh, self.btn_save, self.eq_box):
+            ch.addWidget(wdg)
+        self.tabs.setCornerWidget(corner, QtCore.Qt.TopRightCorner)
         self.setCentralWidget(self.tabs)
         self.statusBar().showMessage(f"Recordings folder: {record_folder}")
+
+        self.load_settings()
 
         self.t_compute = QtCore.QTimer(self)
         self.t_compute.timeout.connect(self.store.compute)
@@ -168,6 +187,73 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(text, 5000)
 
     # ---------------------------------------------------------- refresh --
+    # ------------------------------------------------------ save / refresh --
+    _QS = ("NeckBioZ", "GUI")
+
+    def _setting_widgets(self):
+        """(key, getter, setter) for everything Save keeps."""
+        def combo(cb):
+            return (lambda: cb.currentIndex(), lambda v: cb.setCurrentIndex(int(v)))
+
+        def dspin(sb):
+            return (lambda: sb.value(), lambda v: sb.setValue(float(v)))
+
+        def check(bx):
+            return (lambda: bx.isChecked(), lambda v: bx.setChecked(str(v).lower() in ("true", "1")))
+
+        items = {
+            "neck_len_cm": dspin(self.home.neck_len),
+            "neck_circ_cm": dspin(self.home.neck_circ),
+            "home_trend_window": combo(self.home.win),
+            "auto_record": check(self.home.auto),
+            "raw_window": combo(self.raw.win),
+            "computed_window": combo(self.computed.win),
+            "comp_window": combo(self.comp.win),
+            "cal_window_s": (lambda: self.calibration.win.value(), lambda v: self.calibration.win.setValue(int(v))),
+            "show_equations": check(self.eq_box),
+            "spo2_a": (lambda: self.store.spo2_a,
+                       lambda v: (self.calibration.reset_model() if abs(float(v) - P_SPO2_A) < 1e-9
+                                  else self.calibration.apply_model(float(v)))),
+        }
+        return items
+
+    def load_settings(self):
+        qs = QtCore.QSettings(*self._QS)
+        for key, (_, setter) in self._setting_widgets().items():
+            if qs.contains(key):
+                try:
+                    setter(qs.value(key))
+                except (TypeError, ValueError):
+                    pass
+
+    def save_settings(self):
+        qs = QtCore.QSettings(*self._QS)
+        for key, (getter, _) in self._setting_widgets().items():
+            qs.setValue(key, getter())
+        qs.sync()
+        self.store._row(time.time(), None, "log", note="GUI settings saved")
+        self.statusBar().showMessage(f"Settings saved ({qs.fileName()})", 6000)
+        self.home.log("Settings saved")
+
+    def refresh_all(self):
+        """Apply current settings and redraw every tab now."""
+        self.store.recompute_derived()
+        self.store.compute()
+        for k in range(self.tabs.count()):
+            page = self.tabs.widget(k).widget()
+            hist = getattr(page, "hist", None)
+            if hist is not None:
+                hist._reset()                    # paused plots re-draw the whole buffer
+            if hasattr(page, "_paused_done"):
+                page._paused_done.clear()
+            if hasattr(page, "_last"):
+                page._last = 0.0                 # Compensated: recompute now
+            if hasattr(page, "refresh"):
+                page.refresh()
+        if self.store.latest:
+            self.home.on_computed(dict(self.store.latest))
+        self.statusBar().showMessage("Refreshed", 3000)
+
     def show_tab(self, page):
         """Switch to a tab by its page widget (pages sit inside scroll areas)."""
         for k in range(self.tabs.count()):

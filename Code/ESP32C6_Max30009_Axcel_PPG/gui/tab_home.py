@@ -98,9 +98,8 @@ class HomeTab(QtWidgets.QWidget):
         sg = QtWidgets.QGroupBox("Device settings (sent live)")
         f = QtWidgets.QFormLayout(sg)
         # Wearer's neck size: GUI only, used by the NFV equation (Gavrilovic et al. 2015).
-        # Remembered between runs (QSettings).
+        # Applied immediately; kept for the next launch with the Save button.
         f.addRow(QtWidgets.QLabel("<b>Wearer neck size</b> (for NFV)"))
-        self._qs = QtCore.QSettings("NeckBioZ", "GUI")
 
         def cm_box(key, tip):
             s = QtWidgets.QDoubleSpinBox()
@@ -111,10 +110,6 @@ class HomeTab(QtWidgets.QWidget):
             s.setSpecialValueText("not set")          # shown at 0.0
             s.setKeyboardTracking(False)
             s.setToolTip(tip)
-            try:
-                s.setValue(float(self._qs.value(key, 0.0)))
-            except (TypeError, ValueError):
-                s.setValue(0.0)
             s.valueChanged.connect(self._neck_changed)
             return s
 
@@ -246,9 +241,8 @@ class HomeTab(QtWidgets.QWidget):
     # -------------------------------------------------------------- slots --
     def _neck_changed(self, *_):
         L, Cc = self.neck_len.value(), self.neck_circ.value()
-        self._qs.setValue("neck_len_cm", L)
-        self._qs.setValue("neck_circ_cm", Cc)
         self.store.set_neck_size(L, Cc)
+        self.store.recompute_derived()
         self.log(f"Neck size set: length {L:.1f} cm, circumference {Cc:.1f} cm")
 
     def log(self, text):
