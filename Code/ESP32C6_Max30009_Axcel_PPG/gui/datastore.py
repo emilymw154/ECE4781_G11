@@ -217,6 +217,7 @@ class DataStore(QtCore.QObject):
         self.ppg = Ring(["t", "red", "ir"], 100 * self.KEEP_S)
         self.motion = Ring(["t", "rms", "thr"], 4 * self.KEEP_S)
         self.vitals_t, self.hr, self.spo2 = [], [], []
+        self.vitals_r = []      # ratio of ratios behind each raw-PPG SpO2 (NaN for device-reported SpO2)
         self.sweeps: list[dict] = []
         self._sweep_acc: dict[int, dict] = {}
         self.trend_t, self.trend_r, self.trend_mag, self.trend_moving, self.trend_posture = [], [], [], [], []
@@ -234,8 +235,10 @@ class DataStore(QtCore.QObject):
         # neck size for the Gavrilovic NFV equation (cm); kept across sessions
         self.neck_len_cm = getattr(self, "neck_len_cm", 0.0)
         self.neck_circ_cm = getattr(self, "neck_circ_cm", 0.0)
-        # SpO2 = A - 25 R; A comes from the Calibration tab (110 = uncalibrated)
+        # SpO2 = A - B R; chosen on the Home tab (110, 25 = uncalibrated)
         self.spo2_a = getattr(self, "spo2_a", P.SPO2_A_DEFAULT)
+        self.spo2_b = getattr(self, "spo2_b", P.SPO2_B)
+        self.spo2_cal_name = getattr(self, "spo2_cal_name", "Uncalibrated (110 - 25 R)")
         self._last_trend = 0.0
         self._last_events = 0.0
 
@@ -255,10 +258,19 @@ class DataStore(QtCore.QObject):
         self._row(time.time(), None, "log",
                   note=f"neck size L={self.neck_len_cm:.1f} cm C={self.neck_circ_cm:.1f} cm (NFV, Gavrilovic 2015)")
 
-    def set_spo2_intercept(self, a: float):
-        """Apply the SpO2 offset calibration (A in SpO2 = A - 25 R) to live SpO2."""
-        self.spo2_a = float(a)
-        self._row(time.time(), None, "log", note=f"SpO2 calibration A={self.spo2_a:.3f} (SpO2 = A - 25 R)")
+    def set_spo2_model(self, a: float, b: float, name: str):
+        """Use SpO2 = a - b R from now on AND re-compute every raw-PPG SpO2
+        already in memory, so plots and events show one consistent calibration."""
+        self.spo2_a, self.spo2_b, self.spo2_cal_name = float(a), float(b), name
+        r = np.asarray(self.vitals_r, float)
+        if len(r):
+            new = np.clip(self.spo2_a - self.spo2_b * r, 0, 100)
+            old = np.asarray(self.spo2, float)
+            self.spo2 = list(np.where(np.isfinite(r), new, old))
+            if np.isfinite(r[-1]):
+                self.latest["spo2"] = round(float(new[-1]))
+        self._row(time.time(), None, "log",
+                  note=f"SpO2 calibration '{name}': SpO2 = {self.spo2_a:.3f} - {self.spo2_b:g} R")
 
     def recompute_derived(self):
         """Re-apply current settings (neck size) to the latest values now,
@@ -441,6 +453,7 @@ class DataStore(QtCore.QObject):
         t = self.to_unix(h.t_ms)
         self._mark_data(t)
         self.vitals_t.append(t)
+        self.vitals_r.append(np.nan)
         self.hr.append(hr if hr is not None else np.nan)
         self.spo2.append(spo2 if spo2 is not None else np.nan)
         self.latest["hr"], self.latest["spo2"] = hr, spo2
@@ -517,11 +530,13 @@ class DataStore(QtCore.QObject):
         tp = self.ppg.arr("t", since=t_end - 10)
         if len(tp) > 200:
             fs = 1.0 / np.median(np.diff(tp))
-            hr, spo2 = P.ppg_hr_spo2(self.ppg.arr("red", since=t_end - 10), self.ppg.arr("ir", since=t_end - 10), fs,
-                                     spo2_a=self.spo2_a)
+            hr, spo2, ratio = P.ppg_hr_spo2(self.ppg.arr("red", since=t_end - 10),
+                                            self.ppg.arr("ir", since=t_end - 10), fs,
+                                            spo2_a=self.spo2_a, spo2_b=self.spo2_b, return_ratio=True)
             self.latest["hr"] = None if np.isnan(hr) else round(hr)
             self.latest["spo2"] = None if np.isnan(spo2) else round(spo2)
             self.vitals_t.append(t_end)
+            self.vitals_r.append(ratio)
             self.hr.append(hr)
             self.spo2.append(spo2)
 

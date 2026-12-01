@@ -1,0 +1,13 @@
+[
+  {
+    "name": "Emily neck 2026-12-01 (n=11)",
+    "a": 138.12,
+    "b": 25.0,
+    "n": 11,
+    "rmse": 4.51,
+    "spo2_range": "96-98 %",
+    "r_range": "1.45-1.91",
+    "created": "2026-12-01 13:00",
+    "note": "Fixed slope 25, fitted intercept. R jumped from ~1.5 to ~1.85 at 13:00 with no SpO2 change (placement/contact change), so readings can be off by about 4-8 %."
+  }
+]

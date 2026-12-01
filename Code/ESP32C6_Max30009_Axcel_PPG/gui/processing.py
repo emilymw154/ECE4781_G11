@@ -497,7 +497,8 @@ def spo2_offset_calibration(ratios, finger_spo2):
     return float(np.mean(s[ok] + SPO2_B * r[ok])) if ok.any() else float("nan")
 
 
-def ppg_hr_spo2(red, ir, fs: float, spo2_a: float = SPO2_A_DEFAULT):
+def ppg_hr_spo2(red, ir, fs: float, spo2_a: float = SPO2_A_DEFAULT, spo2_b: float = SPO2_B,
+                return_ratio: bool = False):
     """Heart rate and SpO2 from raw red/IR light.
 
     Heart rate: band-pass 0.7 - 3.5 Hz (42 - 210 beats/min, close to the
@@ -511,10 +512,11 @@ def ppg_hr_spo2(red, ir, fs: float, spo2_a: float = SPO2_A_DEFAULT):
     """
     red, ir = fill_nans(red), fill_nans(ir)
     if len(ir) < fs * 8:
-        return float("nan"), float("nan")
+        return (float("nan"),) * (3 if return_ratio else 2)
     ir_ac = butter_filter(ir, fs, 0.7, 3.5)
     red_ac = butter_filter(red, fs, 0.7, 3.5)
     hr, q = dominant_rate_bpm(ir_ac, fs, band=(0.7, 3.5))
     r = (np.std(red_ac) / np.mean(red)) / (np.std(ir_ac) / np.mean(ir) + 1e-12)
-    spo2 = float(np.clip(spo2_a - SPO2_B * r, 0, 100))
-    return (hr if q > 2 else float("nan")), spo2
+    spo2 = float(np.clip(spo2_a - spo2_b * r, 0, 100))
+    hr = hr if q > 2 else float("nan")
+    return (hr, spo2, float(r)) if return_ratio else (hr, spo2)

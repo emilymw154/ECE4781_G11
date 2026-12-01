@@ -18,7 +18,6 @@ from ble_worker import BleWorker
 from datastore import DataStore
 from simulator import Simulator
 import equations
-from processing import SPO2_A_DEFAULT as P_SPO2_A
 from tab_calibration import CalibrationTab
 from tab_compensated import CompensatedTab
 from tab_computed import ComputedTab
@@ -109,7 +108,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                     "the next update.")
         self.btn_refresh.clicked.connect(self.refresh_all)
         self.btn_save = QtWidgets.QPushButton("Save settings")
-        self.btn_save.setToolTip("Keep the current settings for the next launch: neck size, SpO2 calibration, "
+        self.btn_save.setToolTip("Keep the current settings for the next launch: neck size, SpO2 calibration choice, "
                                  "plot windows, auto-start recording, equation panels.")
         self.btn_save.clicked.connect(self.save_settings)
         self.eq_box = QtWidgets.QCheckBox("Show equations")
@@ -211,9 +210,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "comp_window": combo(self.comp.win),
             "cal_window_s": (lambda: self.calibration.win.value(), lambda v: self.calibration.win.setValue(int(v))),
             "show_equations": check(self.eq_box),
-            "spo2_a": (lambda: self.store.spo2_a,
-                       lambda v: (self.calibration.reset_model() if abs(float(v) - P_SPO2_A) < 1e-9
-                                  else self.calibration.apply_model(float(v)))),
+            "spo2_calibration": (lambda: self.home.spo2_cal.currentText(),
+                                 lambda v: self.home.reload_cals(select=str(v))),
         }
         return items
 

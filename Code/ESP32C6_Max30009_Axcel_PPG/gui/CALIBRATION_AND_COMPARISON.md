@@ -9,19 +9,23 @@ The Calibration tab supports two workflows:
 
 The firmware's MAX30102 sample rate is 100 Hz (`MAX30102_SAMPLE_HZ` in `ESP32_C6_Demo/config.h`). The current CSV logs wall-clock timestamps to whole seconds, so retrospective pairing is approximate (up to roughly one second of timestamp quantization). For future data collections, log sample timestamps with millisecond precision and mark the exact time each finger reading is observed.
 
-## SpO2 calibration (offset only)
+## SpO2 calibrations (dropdown on the Home tab)
 
-The raw algorithm uses
+Every SpO2 line is `SpO2 = A - B R`, with `R = (AC_red / DC_red) / (AC_IR / DC_IR)`.
 
-`R = (AC_red / DC_red) / (AC_IR / DC_IR)`,   `SpO2 = A - 25 R`
+* **Uncalibrated (110 - 25 R)** is the textbook line.
+* **Make SpO₂ calibration** (Calibration tab) keeps `B = 25` and sets `A = mean(SpO2_finger + 25 R)` over every paired reading in the table (one is enough, no SpO2 range needed). You name it; it is saved to `gui/spo2_calibrations.json` and added to the Home dropdown and selected.
+* The dropdown choice applies to every tab except Calibration (which always shows raw), and SpO2 values already in memory are re-computed when you switch. **Save settings** remembers the choice; **Remove** deletes a calibration.
 
-with the textbook intercept `A = 110` until calibrated. **Calibrate SpO₂ offset** keeps the slope at 25 and sets
+### Emily neck 2026-12-01 (n=11)
 
-`A = mean(SpO2_finger + 25 R)`
+From `ppg_finger_comparison_Emily_1.csv` (finger SpO2 96–98 %, R 1.45–1.91; R values re-checked against `recording_20261201_125434.csv`, within about 1 %):
 
-over every paired reading in the table. One paired reading is enough and no range of SpO2 values is needed, so it works at normal resting SpO2 (e.g. 97–98 %). The new A is applied to the live SpO2 immediately; press **Save settings** to keep it for the next launch, **Reset to uncalibrated** to go back to 110.
+* Fixed slope: `SpO2 = 138.12 - 25 R`, RMSE 4.5 %, worst point 7.6 %.
+* A free straight-line fit gives `SpO2 = 94.4 + 1.27 R`. The slope has the wrong sign (higher R must mean lower SpO2) and it predicts about 96.5 % whatever R is, so it was not used.
+* R jumped from about 1.5 (12:58–12:59) to about 1.85 (13:00 on) while finger SpO2 stayed 96–98 %. That is a contact/placement change, not oxygen, and it is the main source of the 4.5 % error. A calibration from one stable placement will be tighter.
 
-This removes the constant bias of this sensor and neck placement near the SpO2 level that was measured. It does not calibrate the slope, so errors at lower SpO2 remain unknown. Treat neck SpO2 as an uncalibrated research estimate. Do not induce desaturation to obtain a wider range.
+This corrects the constant offset at the measured SpO2 level; the slope is not calibrated, so errors at lower SpO2 are unknown. Research estimate only. Do not induce desaturation to obtain a wider range.
 
 ## Supplied recording analysis
 

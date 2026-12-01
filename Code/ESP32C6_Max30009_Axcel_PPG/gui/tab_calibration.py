@@ -56,11 +56,12 @@ class CalibrationTab(QtWidgets.QWidget):
         self.save = QtWidgets.QPushButton("Save live paired reading"); self.save.clicked.connect(self.add_pair)
         self.load = QtWidgets.QPushButton("Analyze recording CSV…"); self.load.clicked.connect(self.analyze_recording)
         self.export = QtWidgets.QPushButton("Export comparison CSV…"); self.export.clicked.connect(self.export_csv)
-        self.fit = QtWidgets.QPushButton("Calibrate SpO₂ offset"); self.fit.clicked.connect(self.fit_model)
+        self.app = app
+        self.fit = QtWidgets.QPushButton("Make SpO₂ calibration"); self.fit.clicked.connect(self.fit_model)
         self.fit.setToolTip("Uses every paired reading in the table (one is enough). Keeps the slope 25 and "
-                            "sets the intercept A so the neck SpO₂ matches the finger oximeter on average.")
-        self.reset_cal = QtWidgets.QPushButton("Reset to uncalibrated"); self.reset_cal.clicked.connect(self.reset_model)
-        for b in (self.save, self.load, self.export, self.fit, self.reset_cal):
+                            "sets the intercept A so the neck SpO₂ matches the finger oximeter on average. "
+                            "The new calibration is added to the SpO₂ dropdown on the Home tab and selected.")
+        for b in (self.save, self.load, self.export, self.fit):
             actions.addWidget(b)
         actions.addStretch(1)
 
@@ -82,8 +83,8 @@ class CalibrationTab(QtWidgets.QWidget):
         self.summary = QtWidgets.QLabel("Comparison summary: no paired readings loaded.")
         root.addWidget(self.summary)
         self.model_label = QtWidgets.QLabel(
-            "* Not calibrated: SpO₂ = 110 − 25 R (textbook mapping, uncalibrated). Save one or more paired "
-            "readings, then press Calibrate SpO₂ offset."
+            "This tab always shows the raw (uncalibrated) SpO₂. Save one or more paired readings, then press "
+            "Make SpO₂ calibration; the result is added to the SpO₂ dropdown on the Home tab."
         )
         self.model_label.setWordWrap(True)
         root.addWidget(self.model_label)
@@ -161,13 +162,15 @@ class CalibrationTab(QtWidgets.QWidget):
             refs = []
             for row in records:
                 date_s, time_s = row.get('date', ''), row.get('time', '')
-                try:
-                    stamp = datetime.strptime(date_s + ' ' + time_s, '%m/%d/%Y %H:%M:%S')
-                except ValueError:
+                stamp = None
+                for fmt in ('%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y %H:%M:%S.%f', '%m/%d/%Y %H:%M:%S'):
                     try:
-                        stamp = datetime.strptime(date_s + ' ' + time_s, '%Y-%m-%d %H:%M:%S')
+                        stamp = datetime.strptime(date_s + ' ' + time_s, fmt)
+                        break
                     except ValueError:
-                        continue
+                        pass
+                if stamp is None:
+                    continue
                 if row.get('row_type') == 'ppgraw' and row.get('ppg_red') and row.get('ppg_ir'):
                     try:
                         ppg.append((stamp, float(row['ppg_red']), float(row['ppg_ir'])))
@@ -211,12 +214,12 @@ class CalibrationTab(QtWidgets.QWidget):
             self._update_summary()
             self.status.setText(
                 f"Loaded {len(imported)} finger-reference timestamps from {os.path.basename(path)}. "
-                "Comparison uses preceding 15 s; source CSV timestamps have 1 s resolution."
+                "Comparison uses the preceding 15 s of PPG before each finger reading."
             )
             QtWidgets.QMessageBox.information(
                 self, "Recording analyzed",
                 f"Calculated {len(imported)} paired comparisons using 15-second trailing PPG windows.\n\n"
-                "The CSV timestamps have 1-second resolution, so the pairing is approximate."
+                "Pairing is only as exact as the time each finger reading was logged."
             )
         except Exception as exc:
             QtWidgets.QMessageBox.critical(self, "Could not analyze recording", str(exc))
@@ -239,38 +242,39 @@ class CalibrationTab(QtWidgets.QWidget):
         self.summary.setText(f"{len(self.rows)} paired rows | {hr_txt} | {sp_txt}")
 
     def fit_model(self):
-        """One-point offset calibration: SpO2 = A - 25 R, A = mean(finger + 25 R).
+        """New named calibration: SpO2 = A - 25 R, A = mean(finger + 25 R).
         Needs one or more paired readings; no SpO2 range is required."""
+        import spo2_cal
         valid = [r for r in self.rows if np.isfinite(r['ratio_r']) and np.isfinite(r['finger_spo2'])]
         if not valid:
             QtWidgets.QMessageBox.warning(self, "No paired readings",
                                           "Save a live paired reading or analyze a recording first.")
             return
-        a = P.spo2_offset_calibration([r['ratio_r'] for r in valid], [r['finger_spo2'] for r in valid])
-        self.apply_model(a)
+        R = np.array([r['ratio_r'] for r in valid]); S = np.array([r['finger_spo2'] for r in valid])
+        a = P.spo2_offset_calibration(R, S)
+        rmse = float(np.sqrt(np.mean((S - (a - P.SPO2_B * R)) ** 2)))
+        default = f"Calibration {datetime.now():%Y-%m-%d %H:%M} (n={len(valid)})"
+        name, ok = QtWidgets.QInputDialog.getText(self, "Name this calibration", "Name:", text=default)
+        if not ok or not name.strip():
+            return
+        cal = spo2_cal.SpO2Cal(name=name.strip(), a=round(a, 3), b=P.SPO2_B, n=len(valid), rmse=round(rmse, 2),
+                               spo2_range=f"{S.min():g}-{S.max():g} %", r_range=f"{R.min():.2f}-{R.max():.2f}",
+                               created=f"{datetime.now():%Y-%m-%d %H:%M}", note="Fixed slope 25, fitted intercept.")
+        self.show_model(a)
+        self.app.home.add_calibration(cal)
+        self.model_label.setText(
+            f"Added '{cal.name}': SpO₂ = {a:.2f} − 25 × R (n={len(valid)}, fit error {rmse:.1f} %). It is now "
+            "selected in the Home tab's SpO₂ dropdown and used on every tab except this one. The slope is not "
+            "calibrated; this corrects the constant offset near the measured SpO₂.")
 
-    def apply_model(self, a):
+    def show_model(self, a):
+        """Fill this tab's 'Neck SpO2 cal*' column with SpO2 = a - 25 R."""
         self.model = (float(a), -P.SPO2_B)
-        self.store.set_spo2_intercept(a)
-        n = sum(1 for r in self.rows if np.isfinite(r['ratio_r']) and np.isfinite(r['finger_spo2']))
-        for k, row in enumerate(self.rows):           # update the table's calibrated column
+        for k, row in enumerate(self.rows):
             ratio = row['ratio_r']
             row['neck_spo2_cal'] = a - P.SPO2_B * ratio if np.isfinite(ratio) else np.nan
             v = row['neck_spo2_cal']
             self.table.setItem(k, 6, QtWidgets.QTableWidgetItem('--' if not np.isfinite(v) else f'{v:.2f}'))
-        self.model_label.setText(
-            f"Offset calibration applied to live SpO₂: SpO₂ = {a:.2f} − 25 × R (was 110 − 25 R)"
-            + (f", from {n} paired reading(s)." if n else ".")
-            + " Corrects this placement's constant bias near the measured SpO₂; the slope is not calibrated. "
-            "Press Save to keep it for the next launch.")
-
-    def reset_model(self):
-        self.model = None
-        self.store.set_spo2_intercept(P.SPO2_A_DEFAULT)
-        for k, row in enumerate(self.rows):
-            row['neck_spo2_cal'] = np.nan
-            self.table.setItem(k, 6, QtWidgets.QTableWidgetItem('--'))
-        self.model_label.setText("* Not calibrated: SpO₂ = 110 − 25 R (textbook mapping, uncalibrated).")
 
     def export_csv(self):
         if not self.rows:

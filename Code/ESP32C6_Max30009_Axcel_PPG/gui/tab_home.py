@@ -121,6 +121,24 @@ class HomeTab(QtWidgets.QWidget):
         f.addRow("Neck circumference", self.neck_circ)
         self.store.set_neck_size(self.neck_len.value(), self.neck_circ.value())
 
+        # SpO2 calibration choice: applies to every tab except Calibration
+        f.addRow(QtWidgets.QLabel("<b>SpO₂ calibration</b> (all tabs)"))
+        cal_row = QtWidgets.QHBoxLayout()
+        self.spo2_cal = QtWidgets.QComboBox()
+        self.spo2_cal.setToolTip("Which SpO2 line the GUI uses: SpO2 = A - B R. Past values in memory are "
+                                 "re-computed when you switch. New calibrations are made on the Calibration tab.")
+        self.btn_cal_remove = QtWidgets.QPushButton("Remove")
+        self.btn_cal_remove.setToolTip("Delete the selected calibration from the list")
+        self.btn_cal_remove.clicked.connect(self._remove_cal)
+        cal_row.addWidget(self.spo2_cal, 1)
+        cal_row.addWidget(self.btn_cal_remove)
+        f.addRow(cal_row)
+        self.spo2_cal_info = QtWidgets.QLabel("")
+        self.spo2_cal_info.setWordWrap(True)
+        self.spo2_cal_info.setStyleSheet("color:#666; font-size:8pt;")
+        f.addRow(self.spo2_cal_info)
+        self.spo2_cal.currentIndexChanged.connect(self._cal_selected)
+
         self.mode = QtWidgets.QComboBox()
         self.mode.addItems(["Demo (always on)", "Use (schedule + motion)"])
         self.mode.currentIndexChanged.connect(lambda i: self.app.send(f"MODE {'USE' if i else 'DEMO'}"))
@@ -231,6 +249,7 @@ class HomeTab(QtWidgets.QWidget):
         self.logbox.setMaximumHeight(56)
         root.addWidget(self.logbox)
 
+        self.reload_cals()          # needs the tiles, so after they exist
         self.store.status_changed.connect(self.on_status)
         self.store.computed.connect(self.on_computed)
         self.store.log_message.connect(self.log)
@@ -239,6 +258,49 @@ class HomeTab(QtWidgets.QWidget):
             f"{', '.join(f'{f / 1000:.1f}' for f in i.freqs_hz)} kHz"))
 
     # -------------------------------------------------------------- slots --
+    # ------------------------------------------------- SpO2 calibrations --
+    def reload_cals(self, select: str | None = None):
+        import spo2_cal
+        self.cals = spo2_cal.load()
+        cur = select or (self.spo2_cal.currentText() if self.spo2_cal.count() else spo2_cal.UNCAL)
+        self.spo2_cal.blockSignals(True)
+        self.spo2_cal.clear()
+        for c in self.cals:
+            self.spo2_cal.addItem(c.label())
+        k = self.spo2_cal.findText(cur)
+        self.spo2_cal.setCurrentIndex(k if k >= 0 else 0)
+        self.spo2_cal.blockSignals(False)
+        self._cal_selected()
+
+    def add_calibration(self, cal):
+        """Called by the Calibration tab: store a new calibration and select it."""
+        import spo2_cal
+        cals = [c for c in spo2_cal.load() if c.name != cal.name] + [cal]
+        spo2_cal.save(cals)
+        self.reload_cals(select=cal.name)
+
+    def _cal_selected(self, *_):
+        k = self.spo2_cal.currentIndex()
+        if k < 0 or k >= len(self.cals):
+            return
+        c = self.cals[k]
+        self.store.set_spo2_model(c.a, c.b, c.name)
+        self.spo2_cal_info.setText(c.describe())
+        self.btn_cal_remove.setEnabled(k > 0)
+        self.tiles["spo2"].t.setText("SpO2 (uncalibrated)" if k == 0 else "SpO2 (calibrated)")
+
+    def _remove_cal(self):
+        import spo2_cal
+        k = self.spo2_cal.currentIndex()
+        if k <= 0:
+            return
+        name = self.cals[k].name
+        if QtWidgets.QMessageBox.question(self, "Remove calibration", f"Remove '{name}' from the list?") \
+                != QtWidgets.QMessageBox.Yes:
+            return
+        spo2_cal.save([c for c in self.cals if c.name != name])
+        self.reload_cals(select=spo2_cal.UNCAL)
+
     def _neck_changed(self, *_):
         L, Cc = self.neck_len.value(), self.neck_circ.value()
         self.store.set_neck_size(L, Cc)

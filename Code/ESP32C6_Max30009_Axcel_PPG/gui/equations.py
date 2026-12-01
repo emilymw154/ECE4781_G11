@@ -179,20 +179,20 @@ EQ: dict[str, dict] = {
         why="The pulse is the strongest rhythm in the infrared light after removing drift and noise.",
         src="processing.py: ppg_hr_spo2", used="Raw PPG estimates, Compensated 3, Calibration"),
     "spo2": dict(
-        title="SpO2 from raw PPG (ratio of ratios) + offset calibration",
+        title="SpO2 from raw PPG (ratio of ratios), calibrated or not",
         eqs=[r"R=\frac{\sigma(\mathrm{red}_{AC})/\mu(\mathrm{red})}{\sigma(\mathrm{IR}_{AC})/\mu(\mathrm{IR})}",
-             r"\mathrm{SpO_2}=\mathrm{clip}(A-25R,\ 0,\ 100)",
-             r"A=\frac{1}{n}\sum_{i=1}^{n}\left(\mathrm{SpO_2^{finger}}_i+25R_i\right)\ \ (\mathrm{default}\ 110)"],
+             r"\mathrm{SpO_2}=\mathrm{clip}(A-B\,R,\ 0,\ 100)",
+             r"\mathrm{new\ calibration:}\ B=25,\ A=\frac{1}{n}\sum_{i=1}^{n}\left(\mathrm{SpO_2^{finger}}_i+25R_i\right)"],
         vars=[(r"\sigma(\cdot_{AC})", "size of the pulsing part (std after 0.7-3.5 Hz band-pass)", "counts"),
               (r"\mu(\cdot)", "steady part (mean light level)", "counts"),
-              (r"25", "textbook slope, kept fixed", ""),
-              (r"A", "intercept: 110 uncalibrated, or set by Calibrate SpO2 offset", "%"),
-              (r"n", "paired finger-oximeter readings used (1 is enough)", "")],
+              (r"A,\ B", "line chosen in the Home SpO2 dropdown; uncalibrated = 110, 25", ""),
+              (r"n", "paired finger-oximeter readings used (1 is enough)", ""),
+              (r"\mathrm{RMSE}", "fit error vs finger oximeter, shown under the dropdown", "%")],
         why="Oxygenated blood absorbs red and infrared differently, so the pulse ratio tracks SpO2 "
-            "(Webster 1997). The offset calibration removes this placement's constant bias from one or "
-            "more finger readings; it does not calibrate the slope. Research estimate only.",
-        src="processing.py: ppg_hr_spo2, spo2_offset_calibration; tab_calibration.py",
-        used="Raw PPG estimates, Compensated 3/5, Calibration"),
+            "(Webster 1997). A calibration keeps the slope 25 and fits A to finger readings, removing this "
+            "placement's constant bias; the slope stays uncalibrated. The Calibration tab always shows raw.",
+        src="processing.py: ppg_hr_spo2, spo2_offset_calibration; spo2_cal.py; tab_calibration.py",
+        used="Home tile, Raw PPG estimates, Compensated 3/5, events"),
     "nlms": dict(
         title="Motion-artifact cancellation (NLMS)",
         eqs=[r"\hat{y}_k=\mathbf{w}^{T}\mathbf{u}_k,\quad e_k=y_k-\hat{y}_k",
