@@ -21,7 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from PyQt5 import QtCore, QtWidgets  # noqa: E402
+from PyQt5 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 from main_window import MainWindow  # noqa: E402
 
@@ -36,17 +36,28 @@ def main():
     ap.add_argument("--shots", metavar="DIR", help=argparse.SUPPRESS)
     a = ap.parse_args()
 
+    # High-DPI: scale by the monitor's real factor. Qt 5 otherwise rounds
+    # Windows' 125 % / 150 % display scaling to 100 % / 200 %, so on a laptop
+    # the GUI came out ~33 % too large, and it jumped in size when the window
+    # was dragged between the laptop screen and an external monitor.
+    if hasattr(QtGui.QGuiApplication, "setHighDpiScaleFactorRoundingPolicy"):   # Qt >= 5.14
+        QtGui.QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+            QtCore.Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_EnableHighDpiScaling, True)
+    QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps, True)
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("Fusion")
     w = MainWindow(a.folder)
-    w.show()
+    if w.start_maximized:
+        w.showMaximized()
+    else:
+        w.show()
     if a.sim or a.selftest:
         w.home.source.setCurrentIndex(1)
         w.connect_source(True)
     if a.open:
         w.offline.load_path(a.open)
-        w.tabs.setCurrentWidget(w.offline)
+        w.show_tab(w.offline)
     if a.selftest:
         _selftest(app, w, a.selftest, a.shots)
     sys.exit(app.exec_())

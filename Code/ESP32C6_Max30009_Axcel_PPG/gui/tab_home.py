@@ -17,7 +17,7 @@ import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
 import protocol as pr
-from plots import C, POSTURE_COLORS, Tile, curve, fnum, make_plot, set_curve, window_combo
+from plots import C, POSTURE_COLORS, Tile, curve, fnum, label, make_plot, set_curve, window_combo
 
 
 class HomeTab(QtWidgets.QWidget):
@@ -26,10 +26,14 @@ class HomeTab(QtWidgets.QWidget):
         self.app = app
         self.store = app.store
         root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(6, 4, 6, 4)
+        root.setSpacing(4)
 
         # ---------------------------------------------------- connection --
-        conn = QtWidgets.QGroupBox("Connection")
+        conn = QtWidgets.QFrame()
+        conn.setFrameShape(QtWidgets.QFrame.StyledPanel)
         h = QtWidgets.QHBoxLayout(conn)
+        h.setContentsMargins(6, 2, 6, 2)
         self.source = QtWidgets.QComboBox()
         self.source.addItems(["Bluetooth (NeckBioZ)", "Simulator (no hardware)"])
         self.source.setToolTip("Simulator = fake device that sends the same packets as the firmware")
@@ -38,7 +42,7 @@ class HomeTab(QtWidgets.QWidget):
         self.link_lbl = QtWidgets.QLabel("Not connected")
         self.btn_drop = QtWidgets.QPushButton("Simulate 5 s Bluetooth drop")
         self.btn_lose = QtWidgets.QPushButton("Lose 3 packets")
-        for w in (QtWidgets.QLabel("Source:"), self.source, self.btn_connect, self.btn_disconnect):
+        for w in (label("Connection", bold=True), self.source, self.btn_connect, self.btn_disconnect):
             h.addWidget(w)
         h.addWidget(self.link_lbl, 1)
         h.addWidget(self.btn_drop)
@@ -52,8 +56,11 @@ class HomeTab(QtWidgets.QWidget):
         self._source_changed()
 
         # ----------------------------------------------------- recording --
-        rec = QtWidgets.QGroupBox("Recording (one CSV with every channel)")
+        rec = QtWidgets.QFrame()
+        rec.setFrameShape(QtWidgets.QFrame.StyledPanel)
+        rec.setToolTip("Recording: one CSV with every channel")
         h = QtWidgets.QHBoxLayout(rec)
+        h.setContentsMargins(6, 2, 6, 2)
         self.rec_lbl = QtWidgets.QLabel("Not recording")
         self.rec_lbl.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.btn_rec = QtWidgets.QPushButton("Start new recording")
@@ -64,6 +71,7 @@ class HomeTab(QtWidgets.QWidget):
         self.mark_txt = QtWidgets.QLineEdit()
         self.mark_txt.setPlaceholderText("Note, e.g. 'lying down' or 'held breath 15 s'")
         self.btn_mark = QtWidgets.QPushButton("Add mark")
+        h.addWidget(label("Recording", bold=True))
         h.addWidget(self.rec_lbl, 2)
         for w in (self.btn_rec, self.btn_stop, self.btn_folder, self.auto):
             h.addWidget(w)
@@ -78,14 +86,12 @@ class HomeTab(QtWidgets.QWidget):
         self.mark_txt.returnPressed.connect(self._mark)
         self.store.recording_changed.connect(self._rec_changed)
 
-        mid_widget = QtWidgets.QWidget()
-        mid = QtWidgets.QHBoxLayout(mid_widget)
-        mid.setContentsMargins(4, 4, 4, 4)
-        mid_scroll = QtWidgets.QScrollArea()
-        mid_scroll.setWidgetResizable(True)
-        mid_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-        mid_scroll.setWidget(mid_widget)
-        root.addWidget(mid_scroll, 1)
+        # Tiles and plots fill the space and shrink with the window (like the
+        # Computed tab). Only the long settings panel scrolls, on its own, so a
+        # short laptop screen never pushes the tiles and plots out of view.
+        mid = QtWidgets.QHBoxLayout()
+        mid.setContentsMargins(0, 0, 0, 0)
+        root.addLayout(mid, 1)
 
         # ------------------------------------------------------ settings --
         sg = QtWidgets.QGroupBox("Device settings (sent live)")
@@ -142,9 +148,14 @@ class HomeTab(QtWidgets.QWidget):
         b.addWidget(self.btn_cal)
         b.addWidget(self.btn_sweep)
         f.addRow(b)
-        sg.setMinimumWidth(285)
-        sg.setMaximumWidth(360)
-        mid.addWidget(sg)
+        sg_scroll = QtWidgets.QScrollArea()
+        sg_scroll.setWidgetResizable(True)
+        sg_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        sg_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        sg_scroll.setWidget(sg)
+        sg_scroll.setMinimumWidth(300)
+        sg_scroll.setMaximumWidth(380)
+        mid.addWidget(sg_scroll)
 
         # --------------------------------------------------------- tiles --
         right = QtWidgets.QVBoxLayout()
@@ -159,8 +170,8 @@ class HomeTab(QtWidgets.QWidget):
         for k, (key, title, unit) in enumerate(spec):
             t = Tile(title, unit)
             self.tiles[key] = t
-            t.setMinimumHeight(76)
-            grid.addWidget(t, k // 3, k % 3)
+            t.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Minimum)
+            grid.addWidget(t, k // 4, k % 4)
         right.addLayout(grid)
 
         # --------------------------------------------------------- trend --
@@ -180,11 +191,11 @@ class HomeTab(QtWidgets.QWidget):
         self.p_motion.addItem(self.thr_line)
         self.p_motion.setXLink(self.p_trend)
         # No title on the motion plot (the legend names it) so its axis keeps enough
-        # height for readable ticks; minimums still fit the default 1500 x 950 window.
+        # height for readable ticks. Small minimums so both plots still fit a
+        # 1280 x 720 laptop window; extra height is shared 2 : 1.
         self.p_motion.setTitle(None)
-        self.p_trend.setMinimumHeight(190)
-        self.p_motion.setMinimumHeight(150)
-        self.p_motion.setMaximumHeight(210)
+        self.p_trend.setMinimumHeight(90)
+        self.p_motion.setMinimumHeight(60)
         right.addWidget(self.p_trend, 2)
         right.addWidget(self.p_motion, 1)
 
@@ -192,7 +203,7 @@ class HomeTab(QtWidgets.QWidget):
         self.logbox = QtWidgets.QPlainTextEdit()
         self.logbox.setReadOnly(True)
         self.logbox.setMaximumBlockCount(2000)
-        self.logbox.setMaximumHeight(80)
+        self.logbox.setMaximumHeight(56)
         root.addWidget(self.logbox)
 
         self.store.status_changed.connect(self.on_status)

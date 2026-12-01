@@ -25,7 +25,7 @@ import pyqtgraph as pg
 from PyQt5 import QtWidgets
 
 import processing as P
-from plots import C, POSTURE_COLORS, Regions, curve, make_plot, set_curve, window_combo
+from plots import C, POSTURE_COLORS, Regions, curve, make_plot, pause_box, set_curve, window_combo
 
 
 class CompensatedTab(QtWidgets.QWidget):
@@ -37,7 +37,9 @@ class CompensatedTab(QtWidgets.QWidget):
         top.addWidget(QtWidgets.QLabel("Window:"))
         self.win = window_combo(300)
         top.addWidget(self.win)
-        self.pause = QtWidgets.QCheckBox("Pause")
+        self.pause = pause_box(self.store.KEEP_S)
+        self._paused_done = set()          # sub-tabs already computed over the full history
+        self.pause.toggled.connect(lambda _: self._paused_done.clear())
         top.addWidget(self.pause)
         self.info = QtWidgets.QLabel("")
         top.addWidget(self.info, 1)
@@ -122,19 +124,31 @@ class CompensatedTab(QtWidgets.QWidget):
         return np.interp(t, tm, mv, left=0, right=0) > 0.5
 
     def refresh(self):
-        if self.pause.isChecked() or time.time() - self._last < 2.0:
+        st = self.store
+        k = self.tabs.currentIndex()
+        paused = self.pause.isChecked()
+        if paused:
+            # Compute each sub-tab once over everything still in memory, then
+            # leave it alone so the user can pan and zoom through it.
+            if k in self._paused_done:
+                return
+            self._paused_done.add(k)
+        elif time.time() - self._last < 2.0:
             return
         self._last = time.time()
-        st = self.store
         now = st.last_data_unix or time.time()
-        since = now - self.win.currentData()
-        k = self.tabs.currentIndex()
+        if paused:
+            rng = st.bioz.t_range() or st.accel.t_range()
+            since = rng[0] if rng else now - self.win.currentData()
+        else:
+            since = now - self.win.currentData()
         t0 = time.perf_counter()
         [self._resp, self._posture, self._vitals, self._fluid, self._events][k](since, now)
-        self.info.setText(f"computed in {1000 * (time.perf_counter() - t0):.0f} ms")
-        for p in (self.p1, self.p3a, self.p4a, self.p5):
-            p.setXRange(since, now, padding=0.01)
-        self.p2.setXRange(since, now, padding=0.01)
+        self.info.setText(f"computed in {1000 * (time.perf_counter() - t0):.0f} ms"
+                          + (" (whole history, paused)" if paused else ""))
+        if not paused:
+            for p in (self.p1, self.p3a, self.p4a, self.p5, self.p2):
+                p.setXRange(since, now, padding=0.01)
 
     def _resp(self, since, now):
         st = self.store

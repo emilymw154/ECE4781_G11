@@ -46,6 +46,13 @@ def make_plot(title="", ylabel="", units=None, clock=True):
     p.showGrid(x=True, y=True, alpha=0.25)
     p.addLegend(offset=(5, 5), labelTextSize="8pt")
     p.setMouseEnabled(x=True, y=True)
+    if clock:
+        # Only draw the points inside the visible x range, and thin them to
+        # about one point per screen pixel while keeping each pixel's min and
+        # max ("peak" mode, so spikes are not lost). This is what lets a paused
+        # plot hold the whole in-memory history and still pan smoothly.
+        p.setClipToView(True)
+        p.setDownsampling(auto=True, mode="peak")
     return p
 
 
@@ -110,28 +117,83 @@ def label(text, bold=False, size=None, color=None):
 
 
 class Tile(QtWidgets.QFrame):
-    """Big-number readout used on the Home tab."""
+    """Big-number readout used on the Home tab. Compact (value and unit on one
+    line) so three rows of tiles plus the trend plots fit a laptop screen."""
 
     def __init__(self, title, unit=""):
         super().__init__()
         self.setFrameShape(QtWidgets.QFrame.StyledPanel)
         self.setStyleSheet("Tile { background: #fafafa; border: 1px solid #ddd; border-radius: 6px; }")
         v = QtWidgets.QVBoxLayout(self)
-        v.setContentsMargins(8, 4, 8, 4)
+        v.setContentsMargins(8, 3, 8, 3)
         v.setSpacing(0)
         self.t = label(title, size=9, color="#555")
-        self.v = label("--", bold=True, size=20)
+        self.v = label("--", bold=True, size=17)
         self.u = label(unit, size=8, color="#777")
         self.s = label("", size=8, color="#777")
-        self.s.setWordWrap(True)
-        for w in (self.t, self.v, self.u, self.s):
-            v.addWidget(w)
+        # One line, clipped if the tile is narrow (full text in the tooltip).
+        # Word-wrapping let a long note grow the tile, which grew the window's
+        # minimum height past a laptop screen.
+        self.s.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.t.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(self.v)
+        row.addWidget(self.u, 1, QtCore.Qt.AlignBottom)
+        v.addWidget(self.t)
+        v.addLayout(row)
+        v.addWidget(self.s)
 
     def set(self, value, sub=None, color=None):
         self.v.setText(value)
         self.v.setStyleSheet(f"color: {color}" if color else "")
         if sub is not None:
             self.s.setText(sub)
+            self.s.setToolTip(sub)
+
+
+class PauseHistory:
+    """Live / paused bookkeeping shared by the windowed tabs.
+
+    Live:   draw only the selected window and keep the x axis on the newest data.
+    Paused: draw everything still held in memory (DataStore.KEEP_S) once, leave
+            the current view where it is, and let the user pan and zoom across
+            the whole history. Un-pausing returns to the live window."""
+
+    def __init__(self, pause_box, win_combo):
+        self.pause = pause_box
+        self.win = win_combo
+        self._drawn_full = False
+        pause_box.toggled.connect(self._reset)
+        win_combo.currentIndexChanged.connect(self._reset)
+
+    def _reset(self, *_):
+        self._drawn_full = False
+
+    def span(self, now):
+        """Return (redraw, since, follow).
+        redraw False: nothing to do this tick (paused and already drawn).
+        since None:   draw the whole buffer.
+        follow True:  caller should set the x range to (since, now)."""
+        if self.pause.isChecked():
+            if self._drawn_full:
+                return False, None, False
+            self._drawn_full = True
+            return True, None, False
+        return True, now - self.win.currentData(), True
+
+
+def in_window(t, since):
+    """Boolean mask t >= since for plain-list histories (since None = all)."""
+    t = np.asarray(t, float)
+    return np.ones(len(t), bool) if since is None else t >= since
+
+
+def pause_box(keep_s):
+    cb = QtWidgets.QCheckBox(f"Pause (pan and zoom through the last {keep_s // 60} min)")
+    cb.setToolTip("While paused, everything still held in memory is plotted. Drag to pan, "
+                  "scroll to zoom, right-click > View All to see it all. Un-pause to return to live.")
+    return cb
 
 
 def window_combo(default_s=60):

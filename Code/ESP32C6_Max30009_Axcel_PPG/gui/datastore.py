@@ -98,29 +98,86 @@ class CsvLogger:
 
 
 class Ring:
-    """Fixed-length columns (deque per field) with a fast numpy view."""
+    """Fixed-capacity columns stored in preallocated numpy arrays (a ring
+    buffer: once full, each new sample overwrites the oldest one).
+
+    Reading a time window uses a binary search on the time column, so cost
+    grows with the window being read, not with the whole buffer. That keeps
+    a long buffer (KEEP_S) cheap for the 10 Hz live plots."""
 
     def __init__(self, fields, maxlen):
         self.fields = fields
-        self.d = {f: deque(maxlen=maxlen) for f in fields}
+        self.cap = int(maxlen)
+        self.buf = {f: np.full(self.cap, np.nan) for f in fields}
+        self.n = 0          # samples held (<= cap)
+        self.head = 0       # index where the next sample goes
+        self.sorted = True  # time column non-decreasing (False after a device clock jump)
+        self._last_t = -np.inf
+        self._since_jump = 0
 
     def append(self, **kw):
+        h = self.head
         for f in self.fields:
-            self.d[f].append(kw.get(f, np.nan))
+            v = kw.get(f, np.nan)
+            self.buf[f][h] = np.nan if v is None else v
+        t = kw.get("t")
+        if t is not None:
+            if t < self._last_t:
+                self.sorted = False
+                self._since_jump = 0
+            self._last_t = t
+        if not self.sorted:
+            self._since_jump += 1
+            if self._since_jump >= self.cap:   # the out-of-order sample has been overwritten
+                self.sorted = True
+        self.head = (h + 1) % self.cap
+        self.n = min(self.n + 1, self.cap)
 
-    def arr(self, f, since=None):
-        a = np.fromiter(self.d[f], dtype=float, count=len(self.d[f]))
-        if since is None:
-            return a
-        t = np.fromiter(self.d["t"], dtype=float, count=len(self.d["t"]))
-        return a[t >= since]
+    def _ordered(self, f):
+        """Column f oldest -> newest (a view when the buffer has not wrapped)."""
+        a = self.buf[f]
+        if self.n < self.cap:
+            return a[:self.n]
+        return np.concatenate((a[self.head:], a[:self.head]))
+
+    def _slice(self, since, until):
+        t = self._ordered("t")
+        if not self.sorted:
+            m = np.ones(len(t), bool)
+            if since is not None:
+                m &= t >= since
+            if until is not None:
+                m &= t <= until
+            return m
+        i0 = 0 if since is None else int(np.searchsorted(t, since, "left"))
+        i1 = len(t) if until is None else int(np.searchsorted(t, until, "right"))
+        return slice(i0, i1)
+
+    def arr(self, f, since=None, until=None):
+        """Column f (copy), optionally limited to since <= t <= until."""
+        a = self._ordered(f)
+        if since is None and until is None:
+            return a.copy()
+        return a[self._slice(since, until)].copy()
+
+    def cols(self, *fs, since=None, until=None):
+        """Several columns over the same time range (one search)."""
+        sel = None if since is None and until is None else self._slice(since, until)
+        return [self._ordered(f)[sel].copy() if sel is not None else self._ordered(f).copy() for f in fs]
+
+    def t_range(self):
+        if self.n == 0:
+            return None
+        t = self._ordered("t")
+        return float(np.nanmin(t)), float(np.nanmax(t))
 
     def __len__(self):
-        return len(self.d[self.fields[0]])
+        return self.n
 
     def clear(self):
-        for q in self.d.values():
-            q.clear()
+        self.n = self.head = 0
+        self.sorted = True
+        self._last_t = -np.inf
 
 
 class DataStore(QtCore.QObject):
@@ -131,7 +188,7 @@ class DataStore(QtCore.QObject):
     computed = QtCore.pyqtSignal(object)
     recording_changed = QtCore.pyqtSignal(str)
 
-    KEEP_S = 900  # seconds of raw data kept in memory for the live plots
+    KEEP_S = 300  # seconds of raw data kept in memory (live plots + paused scroll-back)
 
     def __init__(self, record_folder: str):
         super().__init__()

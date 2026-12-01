@@ -34,28 +34,38 @@ class CalibrationTab(QtWidgets.QWidget):
         note.setStyleSheet("background:#fff4df;padding:8px;border:1px solid #e3c98d;")
         root.addWidget(note)
 
-        controls = QtWidgets.QHBoxLayout()
-        root.addLayout(controls)
-        controls.addWidget(QtWidgets.QLabel("Reference HR (BPM)"))
+        # Two rows (reference inputs, then actions) instead of one long row: a
+        # single row of 11 widgets was ~1540 px wide and, because a tab widget
+        # is as wide as its widest page, forced the whole window past a laptop
+        # screen's width.
+        inputs = QtWidgets.QHBoxLayout()
+        actions = QtWidgets.QHBoxLayout()
+        root.addLayout(inputs)
+        root.addLayout(actions)
+        inputs.addWidget(QtWidgets.QLabel("Reference HR (BPM)"))
         self.hr = QtWidgets.QDoubleSpinBox(); self.hr.setRange(0, 250); self.hr.setDecimals(0); self.hr.setValue(70)
-        controls.addWidget(self.hr)
-        controls.addWidget(QtWidgets.QLabel("Reference SpO₂ (%)"))
+        inputs.addWidget(self.hr)
+        inputs.addWidget(QtWidgets.QLabel("Reference SpO₂ (%)"))
         self.spo = QtWidgets.QDoubleSpinBox(); self.spo.setRange(50, 100); self.spo.setDecimals(1); self.spo.setValue(98)
-        controls.addWidget(self.spo)
-        controls.addWidget(QtWidgets.QLabel("Window (s)"))
+        inputs.addWidget(self.spo)
+        inputs.addWidget(QtWidgets.QLabel("Window (s)"))
         self.win = QtWidgets.QSpinBox(); self.win.setRange(8, 30); self.win.setValue(15)
-        controls.addWidget(self.win)
-        self.save = QtWidgets.QPushButton("Save live paired reading"); self.save.clicked.connect(self.add_pair); controls.addWidget(self.save)
-        self.load = QtWidgets.QPushButton("Analyze recording CSV…"); self.load.clicked.connect(self.analyze_recording); controls.addWidget(self.load)
-        self.export = QtWidgets.QPushButton("Export comparison CSV…"); self.export.clicked.connect(self.export_csv); controls.addWidget(self.export)
-        self.fit = QtWidgets.QPushButton("Fit experimental SpO₂ model"); self.fit.clicked.connect(self.fit_model); controls.addWidget(self.fit)
+        inputs.addWidget(self.win)
+        inputs.addStretch(1)
+        self.save = QtWidgets.QPushButton("Save live paired reading"); self.save.clicked.connect(self.add_pair)
+        self.load = QtWidgets.QPushButton("Analyze recording CSV…"); self.load.clicked.connect(self.analyze_recording)
+        self.export = QtWidgets.QPushButton("Export comparison CSV…"); self.export.clicked.connect(self.export_csv)
+        self.fit = QtWidgets.QPushButton("Fit experimental SpO₂ model"); self.fit.clicked.connect(self.fit_model)
+        for b in (self.save, self.load, self.export, self.fit):
+            actions.addWidget(b)
+        actions.addStretch(1)
 
         self.status = QtWidgets.QLabel("Waiting for raw red/IR PPG samples")
         root.addWidget(self.status)
         self.plot = make_plot("Live raw PPG — red and infrared", "ADC counts")
         self.cr = curve(self.plot, C['red'], 'Red')
         self.ci = curve(self.plot, C['ir'], 'IR')
-        self.plot.setMinimumHeight(220)
+        self.plot.setMinimumHeight(140)
         root.addWidget(self.plot)
 
         self.table = QtWidgets.QTableWidget(0, 10)
@@ -93,13 +103,11 @@ class CalibrationTab(QtWidgets.QWidget):
         return hr, spo2, ratio, quality
 
     def _window(self):
-        t = self.store.ppg.arr('t')
-        red = self.store.ppg.arr('red')
-        ir = self.store.ppg.arr('ir')
-        if len(t) < int(PPG_FS_HZ * 8):
+        rng = self.store.ppg.t_range()
+        if rng is None:
             return None
-        end = float(t[-1]); mask = t >= end - self.win.value()
-        tt, rr, ii = t[mask], red[mask], ir[mask]
+        end = rng[1]
+        tt, rr, ii = self.store.ppg.cols('t', 'red', 'ir', since=end - self.win.value())
         if len(tt) < int(PPG_FS_HZ * 8) or tt[-1] - tt[0] < 7.5:
             return None
         hr, spo2, ratio, quality = self._calculate(rr, ii, PPG_FS_HZ)

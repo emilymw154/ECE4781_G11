@@ -17,9 +17,9 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt5 import QtWidgets
 
-from plots import C, POSTURE_COLORS, curve, make_plot, set_curve, window_combo
+from plots import C, POSTURE_COLORS, PauseHistory, curve, in_window, make_plot, pause_box, set_curve, window_combo
 
-POSTURE_Y = {"Upright": 4, "Supine": 3, "Prone": 2, "Right side": 1, "Left side": 0, "Unknown": -1}
+POSTURE_Y = {"Inverted": 5, "Upright": 4, "Supine": 3, "Prone": 2, "Right side": 1, "Left side": 0, "Unknown": -1}
 
 
 class ComputedTab(QtWidgets.QWidget):
@@ -31,7 +31,8 @@ class ComputedTab(QtWidgets.QWidget):
         top.addWidget(QtWidgets.QLabel("Window:"))
         self.win = window_combo(120)
         top.addWidget(self.win)
-        self.pause = QtWidgets.QCheckBox("Pause")
+        self.pause = pause_box(self.store.KEEP_S)
+        self.hist = PauseHistory(self.pause, self.win)
         top.addWidget(self.pause)
         self.cal_lbl = QtWidgets.QLabel("")
         top.addWidget(self.cal_lbl, 1)
@@ -49,9 +50,11 @@ class ComputedTab(QtWidgets.QWidget):
         self.c_br = curve(self.p_br, C["resp"], "rate", symbol="o")
         self.p_po = make_plot("Sleep position", "")
         self.c_po = self.p_po.plot([], [], pen=pg.mkPen("#444", width=2), stepMode="center")
+        self.c_po.setClipToView(False)        # step curves need every edge; posture is a short list anyway
+        self.c_po.setDownsampling(ds=1, auto=False)
         ax = self.p_po.getAxis("left")
         ax.setTicks([[(y, k) for k, y in POSTURE_Y.items() if y >= 0]])
-        self.p_po.setYRange(-0.5, 4.5)
+        self.p_po.setYRange(-0.5, 5.5)
         for p in (self.p_x, self.p_br, self.p_po):
             p.setXLink(self.p_r)
         for p in (self.p_r, self.p_x, self.p_br, self.p_po):
@@ -113,23 +116,23 @@ class ComputedTab(QtWidgets.QWidget):
             self.c_ecw.setData(np.array(st.ecw_t), np.array(st.ecw_idx))
 
     def refresh(self):
-        if self.pause.isChecked():
-            return
         st = self.store
         now = st.last_data_unix or time.time()
-        since = now - self.win.currentData()
-        b = st.bioz
-        tb = b.arr("t", since)
-        set_curve(self.c_r, tb, b.arr("r", since))
-        set_curve(self.c_x, tb, b.arr("x", since))
-        bt = np.array(st.br_t)
-        m = bt >= since
+        redraw, since, follow = self.hist.span(now)
+        if not redraw:
+            return
+        tb, rr, xx = st.bioz.cols("t", "r", "x", since=since)
+        set_curve(self.c_r, tb, rr)
+        set_curve(self.c_x, tb, xx)
+        bt = np.array(st.br_t, float)
+        m = in_window(bt, since)
         set_curve(self.c_br, bt[m], np.array(st.br_val, float)[m], max_gap_s=5)
         if st.posture_t:
             pt = np.array(st.posture_t + [now])
             py = np.array([POSTURE_Y.get(p, -1) for p in st.posture_lbl], float)
             self.c_po.setData(pt, py)
-        self.p_r.setXRange(since, now, padding=0)
+        if follow:
+            self.p_r.setXRange(since, now, padding=0)
         cal = [c for c in st.cal.values()]
         if cal:
             ok = sum(c.ok for c in cal)
