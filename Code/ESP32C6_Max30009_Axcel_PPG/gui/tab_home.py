@@ -78,8 +78,14 @@ class HomeTab(QtWidgets.QWidget):
         self.mark_txt.returnPressed.connect(self._mark)
         self.store.recording_changed.connect(self._rec_changed)
 
-        mid = QtWidgets.QHBoxLayout()
-        root.addLayout(mid, 1)
+        mid_widget = QtWidgets.QWidget()
+        mid = QtWidgets.QHBoxLayout(mid_widget)
+        mid.setContentsMargins(4, 4, 4, 4)
+        mid_scroll = QtWidgets.QScrollArea()
+        mid_scroll.setWidgetResizable(True)
+        mid_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        mid_scroll.setWidget(mid_widget)
+        root.addWidget(mid_scroll, 1)
 
         # ------------------------------------------------------ settings --
         sg = QtWidgets.QGroupBox("Device settings (sent live)")
@@ -136,7 +142,8 @@ class HomeTab(QtWidgets.QWidget):
         b.addWidget(self.btn_cal)
         b.addWidget(self.btn_sweep)
         f.addRow(b)
-        sg.setMaximumWidth(380)
+        sg.setMinimumWidth(285)
+        sg.setMaximumWidth(360)
         mid.addWidget(sg)
 
         # --------------------------------------------------------- tiles --
@@ -144,7 +151,7 @@ class HomeTab(QtWidgets.QWidget):
         mid.addLayout(right, 1)
         grid = QtWidgets.QGridLayout()
         self.tiles = {}
-        spec = [("hr", "Heart rate", "beats/min"), ("spo2", "SpO2", "%"), ("breath", "Breathing rate", "breaths/min"),
+        spec = [("hr", "Heart rate (estimate)", "beats/min"), ("spo2", "SpO2 (uncalibrated)", "%"), ("breath", "Breathing rate", "breaths/min"),
                 ("posture", "Sleep position", ""), ("motion", "Motion", "mg RMS"), ("events", "Breathing events", ""),
                 ("z", "Neck impedance |Z| (50 kHz)", "Ohm"), ("nfv", "Neck fluid change", "% vs. first minute"),
                 ("ecw", "ECW index (R 200k / R 5k)", ""), ("state", "Recording state", ""),
@@ -152,7 +159,8 @@ class HomeTab(QtWidgets.QWidget):
         for k, (key, title, unit) in enumerate(spec):
             t = Tile(title, unit)
             self.tiles[key] = t
-            grid.addWidget(t, k // 4, k % 4)
+            t.setMinimumHeight(76)
+            grid.addWidget(t, k // 3, k % 3)
         right.addLayout(grid)
 
         # --------------------------------------------------------- trend --
@@ -174,9 +182,9 @@ class HomeTab(QtWidgets.QWidget):
         # No title on the motion plot (the legend names it) so its axis keeps enough
         # height for readable ticks; minimums still fit the default 1500 x 950 window.
         self.p_motion.setTitle(None)
-        self.p_trend.setMinimumHeight(140)
-        self.p_motion.setMinimumHeight(110)
-        self.p_motion.setMaximumHeight(160)
+        self.p_trend.setMinimumHeight(190)
+        self.p_motion.setMinimumHeight(150)
+        self.p_motion.setMaximumHeight(210)
         right.addWidget(self.p_trend, 2)
         right.addWidget(self.p_motion, 1)
 
@@ -298,8 +306,9 @@ class HomeTab(QtWidgets.QWidget):
 
     def on_computed(self, d):
         st = self.store
-        self.tiles["hr"].set(fnum(d["hr"], 0))
-        self.tiles["spo2"].set(fnum(d["spo2"], 0), color="#d62728" if d["spo2"] and d["spo2"] < 90 else None)
+        self.tiles["hr"].set(fnum(d["hr"], 0), "MAX30102 estimate; compare with reference")
+        self.tiles["spo2"].set(fnum(d["spo2"], 0), "Research estimate only; not clinically validated",
+                                color="#d62728" if d["spo2"] and d["spo2"] < 90 else None)
         self.tiles["breath"].set(fnum(d["breath"], 1), f"from {d['breath_src']}" if d["breath_src"] else
                                  "needs ~30 s of still data")
         self.tiles["posture"].set(d["posture"], f"tilt {fnum(d['tilt'], 0)} deg from upright",

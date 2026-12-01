@@ -19,7 +19,7 @@ C = dict(x="#d62728", y="#2ca02c", z="#1f77b4", i="#9467bd", q="#ff7f0e", r="#1f
          motion="#ff7f0e", thr="#d62728", resp="#2ca02c", comp="#1f77b4", env="#9467bd", trend="#1f77b4",
          ecw="#8c564b", nfv="#2ca02c")
 POSTURE_COLORS = {"Upright": "#7f7f7f", "Supine": "#d62728", "Prone": "#9467bd", "Right side": "#2ca02c",
-                  "Left side": "#1f77b4", "Unknown": "#cccccc"}
+                  "Left side": "#1f77b4", "Inverted": "#8c564b", "Unknown": "#cccccc"}
 EVENT_COLORS = {"apnea": (214, 39, 40, 70), "hypopnea": (255, 127, 14, 70), "hypopnea?": (255, 187, 120, 60),
                 "desaturation": (31, 119, 180, 50), "gap": (120, 120, 120, 60), "triggered": (255, 215, 0, 45)}
 

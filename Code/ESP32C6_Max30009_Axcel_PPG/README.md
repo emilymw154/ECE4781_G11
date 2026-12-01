@@ -72,7 +72,7 @@ Firmware files (identical in both sketch folders except `board_pins.h`):
 | `max30009.h` | MAX30009 register-level SPI driver |
 | `bioz_engine.h` | BioZ streaming, frequency sweep, datasheet calibration, saving calibration in flash |
 | `accel_mma8452.h` | MMA8452Q accelerometer driver |
-| `ppg.h` | SEN0344 driver (default) or raw MAX30102 driver |
+| `ppg.h` | Raw MAX30102 driver selected for the final C6 build |
 | `motion.h` | Motion detector (threshold set on the GUI Home tab) |
 | `scheduler.h` | Demo / Use mode state machine |
 | `ble_link.h` | Bluetooth LE server, batching, command queue |
@@ -117,7 +117,7 @@ GUI files (`gui/`):
    Unplug the EV kit's microcontroller ribbon (J3) first. Power off while wiring.
 2. **Arduino IDE, one-time setup** (details in [Arduino IDE setup](#arduino-ide-setup)):
    - Tools > Board > Boards Manager: install **esp32** by Espressif.
-   - Library Manager: install **DFRobot_BloodOxygen_S** (accept DFRobot_RTU too).
+   - No MAX30102-specific Arduino library is required; the selected raw driver uses register-level I2C.
 3. **Upload:**
    - Plug the Beetle into the PC with a USB-C data cable.
    - File > Open: `Code/ESP32C6_Max30009_Axcel_PPG/ESP32_C6_Demo/ESP32_C6_Demo.ino`.
@@ -157,11 +157,11 @@ Beetle ESP32-C6 (the wearable). Full details and the XIAO C3 pins are in
 | | SDA | GPIO 19 | I2C, shared with the PPG |
 | | SCL | GPIO 20 | I2C, shared with the PPG |
 | | I1, I2, SA0 | not connected | firmware tries addresses 0x1D, then 0x1C |
-| SEN0344 PPG (MAX30102) | VCC | 3V3 | |
+| MAX30102 breakout | VCC/VIN | 3V3 (confirm breakout accepts 3.3 V) | |
 | | GND | GND | |
-| | SDA | GPIO 19 | address 0x57 |
+| | SDA | GPIO 19 | I2C address 0x57 |
 | | SCL | GPIO 20 | |
-| | INT | not connected | firmware polls |
+| | INT | not connected | FIFO polled by firmware |
 | 1.8 V supply (TCR2LF18 or your 1.8 V converter) | IN | 3V3 | add the input/output capacitors |
 | | GND | GND | |
 | | OUT (1.8 V) | EV kit J1 pin 3, TXB0104 VCCA and OE | **check 1.8 V with a meter before connecting** |
@@ -191,13 +191,13 @@ All logic on the ESP32 side is 3.3 V. The MAX30009 side is 1.8 V.
 ### Power
 
 ```
- Beetle 3V3 ──┬──────────────────────────── MMA8452Q VCC, SEN0344 VCC (3.3 V)
+ Beetle 3V3 ──┬──────────────────────────── MMA8452Q VCC, MAX30102 breakout VCC (if 3.3 V compatible)
               ├──────────────────────────── TXB0104 VCCB (pin 14)
               └── TCR2LF18 IN
                   TCR2LF18 OUT (1.8 V) ──┬── EV kit J1 pin 3 (1V8)
                                          └── TXB0104 VCCA (pin 1) and OE (pin 8)
  Beetle GND ─── TCR2LF18 GND ─── TXB0104 GND (pin 7) ─── EV kit J1 pin 4 and pin 16 (GND)
-                                                     └── MMA8452Q GND, SEN0344 GND
+                                                     └── MMA8452Q GND, MAX30102 breakout GND
 ```
 
 - **Unplug the EV kit's microcontroller board (the J3 ribbon).** Its processor is
@@ -261,19 +261,23 @@ EL1/EL2B/EL3B/EL4 as in `Pics/BioMUX_settings.png` (repository root).
 | SCL | GPIO 20 | D5 (GPIO 7) |
 | SA0 | either; the firmware tries 0x1D then 0x1C | |
 
-### PPG: two options (both I2C address 0x57, so wire only one)
+### PPG: selected bare MAX30102 breakout (I2C address 0x57)
 
-| Pin | SEN0344 (default) | Bare MAX30102 breakout (`USE_MAX30102_RAW`) |
+| MAX30102 breakout pin | Beetle ESP32-C6 connection | Notes |
 |---|---|---|
-| VCC | 3V3 | 3V3 (check that the breakout has its own 1.8 V regulator) |
-| GND | GND | GND |
-| SDA | Beetle GPIO 19 / XIAO D4 | same |
-| SCL | Beetle GPIO 20 / XIAO D5 | same |
-| INT | not used | not used |
-| Gives | HR and SpO2 numbers about every 4 s (sensor's own algorithm) | Raw red + IR at 100 Hz; GUI computes HR and SpO2 |
+| VCC / VIN | 3V3 only if the breakout documentation permits 3.3 V input | Confirm the board's regulator/level-shifting before powering |
+| GND | GND | Common ground |
+| SDA | GPIO 19 | Shared I2C bus, address 0x57 |
+| SCL | GPIO 20 | Shared I2C bus |
+| INT | Not connected | Firmware polls the FIFO |
 
-To switch, uncomment `#define USE_MAX30102_RAW` in `config.h` (in the sketch
-you flash).
+The supplied ESP32-C6 configuration enables `USE_MAX30102_RAW`. The photo
+provided for this project does not make the board's pin labels or power-input
+circuitry readable, so verify the actual silkscreen/vendor documentation before
+wiring. Do not assume every MAX30102 breakout accepts 3.3 V on its VCC pin.
+The firmware reads raw red and IR samples at 100 Hz; the GUI calculates
+preliminary HR and SpO2 estimates. Those estimates are uncalibrated, and neck
+placement may produce substantially different results from fingertip use.
 
 ### Status LED
 
@@ -292,8 +296,7 @@ blinking = connected and recording BioZ/PPG.
    - Beetle: Tools > Board > esp32 > **DFRobot Beetle ESP32-C6**
    - XIAO: Tools > Board > esp32 > **XIAO_ESP32C3**
 3. **Tools > USB CDC On Boot > Enabled** (otherwise the Serial Monitor is silent).
-4. **Library:** Library Manager > **DFRobot_BloodOxygen_S** (it also installs
-   **DFRobot_RTU**, which it needs). Not needed if `USE_MAX30102_RAW` is set.
+4. **PPG library:** None required for the selected raw MAX30102 build. The firmware accesses the sensor registers directly over I2C.
 5. Open `ESP32_C6_Demo/ESP32_C6_Demo.ino` (or `ESP32_C3/ESP32_C3.ino`), Upload,
    open the Serial Monitor at **115200** baud.
 
@@ -516,7 +519,7 @@ row has the same columns; a row fills only the columns that apply.
 | accel_triggered | 1 while the recording was started by motion (Use mode) |
 | ax_mg, ay_mg, az_mg | Acceleration, milli-g |
 | motion_rms_mg | Device motion RMS (status and computed rows) |
-| hr_bpm, spo2_pct | From the SEN0344 (vitals rows) |
+| hr_bpm, spo2_pct | Preliminary GUI estimates from MAX30102 raw red/IR (vitals rows) |
 | ppg_red, ppg_ir | Raw MAX30102 (ppgraw rows, only with `USE_MAX30102_RAW`) |
 | bioz_freq_hz | Stimulus frequency |
 | bioz_i_counts, bioz_q_counts | Raw I/Q (averaged counts) |
@@ -586,11 +589,16 @@ Each method's purpose is shown in the tab when selected.
 
 ## Posture axes
 
-`processing.py` assumes the board sits on the front of the neck with
-**+y toward the head**, **+z out of the front of the neck** and **+x toward the
-wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
-`LEFT_AXIS` at the top of section 4 in `processing.py`. Check: standing →
-"Upright"; lying on your back → "Supine"; on your right side → "Right side".
+The current mapping was changed after the board's physical orientation checks.
+It assumes **-x toward the head**, **+z out of the front of the neck**, and
+**+y toward the wearer's left** (`BODY_UP_AXIS=(0,-1)`,
+`FRONT_AXIS=(2,+1)`, `LEFT_AXIS=(1,+1)` in `gui/processing.py`). This is an
+initial mapping inferred from the reported labels, not a substitute for a
+controlled six-position calibration. Verify it by recording the raw X/Y/Z
+gravity vector in upright, supine, prone, left-side, right-side, and upside-down
+positions. If a position is wrong, use the recorded dominant axis and sign to
+adjust these three tuples. Keep the board fixed in its final enclosure during
+this test.
 
 ---
 
@@ -602,7 +610,7 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
 - **Apnea detection from neck impedance is not validated** against
   polysomnography (the clinical sleep test). AASM rules are defined for airflow
   and effort sensors; here they are applied to a proxy.
-- **SEN0344** reports new HR/SpO2 only about every 4 s, so desaturation timing
+- **MAX30102 raw PPG** HR/SpO2 estimates are calculated from rolling waveform windows; quality and neck-site accuracy must be evaluated, so desaturation timing
   is coarse; it is very sensitive to motion.
 - **Raw-PPG SpO2** (MAX30102 option) uses an uncalibrated textbook formula; trend only.
 - **ECW index:** 5 kHz is not "zero" and 200 kHz is not "infinite" frequency,
@@ -655,7 +663,7 @@ wearer's left**. If your mounting differs, edit `BODY_UP_AXIS`, `FRONT_AXIS`,
 
 - **2026-11-29 v1.0.0:** first version. Firmware for Beetle ESP32-C6
   (`ESP32_C6_Demo`) and XIAO ESP32-C3 (`ESP32_C3`); MAX30009 4-frequency sweep
-  (5, 50, 100, 200 kHz) with datasheet calibration; MMA8452Q; SEN0344 (MAX30102
+  (5, 50, 100, 200 kHz) with datasheet calibration; MMA8452Q; bare MAX30102 breakout (raw red/IR
   raw option); Demo/Use modes; BLE batching with gap logging; Python GUI with
   Home/Raw/Computed/Compensated/Offline tabs and a simulator. Register changes
   vs. the first table: 0x23 = 01 added; 0x24 per frequency (33 at 5 kHz).

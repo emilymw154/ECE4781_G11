@@ -216,9 +216,14 @@ def accel_respiration(ax, ay, az, fs: float):
 #   FRONT_AXIS   : the axis that points out of the front of the neck
 #   LEFT_AXIS    : the axis that points toward the wearer's left
 # Each is (axis index 0=x 1=y 2=z, sign +1 or -1).
-BODY_UP_AXIS = (1, +1)
+# Re-oriented board mapping inferred from the user's physical checks:
+# upright was classified as Left side, right-side as Upright, left-side as
+# Prone, upside-down as Right side, while Supine was already correct.
+# This corresponds to -X toward the head, +Z out of the front of the neck,
+# and +Y toward the wearer's left. Verify with the live X/Y/Z gravity traces.
+BODY_UP_AXIS = (0, -1)
 FRONT_AXIS = (2, +1)
-LEFT_AXIS = (0, +1)
+LEFT_AXIS = (1, +1)
 
 
 def posture_from_gravity(gx, gy, gz):
@@ -245,6 +250,8 @@ def posture_from_gravity(gx, gy, gz):
     tilt = math.degrees(math.acos(max(-1.0, min(1.0, up))))
     if tilt < 45:
         return "Upright", tilt
+    if up < -0.7:
+        return "Inverted", tilt  # head-down; not a normal sleep-position class
     front = FRONT_AXIS[1] * g[FRONT_AXIS[0]]
     left = LEFT_AXIS[1] * g[LEFT_AXIS[0]]
     if abs(front) >= abs(left):

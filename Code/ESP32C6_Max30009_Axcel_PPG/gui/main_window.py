@@ -16,6 +16,7 @@ from PyQt5 import QtCore, QtWidgets
 from ble_worker import BleWorker
 from datastore import DataStore
 from simulator import Simulator
+from tab_calibration import CalibrationTab
 from tab_compensated import CompensatedTab
 from tab_computed import ComputedTab
 from tab_home import HomeTab
@@ -44,8 +45,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.computed = ComputedTab(self)
         self.comp = CompensatedTab(self)
         self.offline = OfflineTab(self)
+        self.calibration = CalibrationTab(self)
         for w, name in ((self.home, "Home"), (self.raw, "Raw"), (self.computed, "Computed"),
-                        (self.comp, "Compensated"), (self.offline, "Offline")):
+                        (self.comp, "Compensated"), (self.offline, "Offline"), (self.calibration, "Calibration")):
             self.tabs.addTab(w, name)
         self.setCentralWidget(self.tabs)
         self.statusBar().showMessage(f"Recordings folder: {record_folder}")
