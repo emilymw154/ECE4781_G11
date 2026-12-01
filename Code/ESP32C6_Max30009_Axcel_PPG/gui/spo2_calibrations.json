@@ -9,5 +9,16 @@
     "r_range": "1.45-1.91",
     "created": "2026-12-01 13:00",
     "note": "Fixed slope 25, fitted intercept. R jumped from ~1.5 to ~1.85 at 13:00 with no SpO2 change (placement/contact change), so readings can be off by about 4-8 %."
+  },
+  {
+    "name": "Emily_Erin_SPO@_Calibration",
+    "a": 150.035,
+    "b": 25.0,
+    "n": 34,
+    "rmse": 8.14,
+    "spo2_range": "96-98 %",
+    "r_range": "0.93-2.49",
+    "created": "2026-12-01 13:50",
+    "note": "Fixed slope 25, fitted intercept."
   }
 ]
