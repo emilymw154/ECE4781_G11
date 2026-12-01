@@ -1,0 +1,139 @@
+"""
+tab_computed.py - Computed tab: calibrated impedance and the derived signals.
+
+Left: calibrated resistance R and reactance X at the streaming frequency
+(Ohm, after the datasheet calibration), breathing rate and sleep position.
+Right: the latest multi-frequency sweep (bioimpedance spectroscopy, BIS:
+measuring impedance at several frequencies to separate fluid inside and
+outside cells), shown as R and -X versus frequency and as a Nyquist plot
+(-X against R; tissue traces an arc, the Cole model), plus the ECW index
+trend from each sweep.
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+import pyqtgraph as pg
+from PyQt5 import QtWidgets
+
+from plots import C, POSTURE_COLORS, curve, make_plot, set_curve, window_combo
+
+POSTURE_Y = {"Upright": 4, "Supine": 3, "Prone": 2, "Right side": 1, "Left side": 0, "Unknown": -1}
+
+
+class ComputedTab(QtWidgets.QWidget):
+    def __init__(self, app):
+        super().__init__()
+        self.store = app.store
+        v = QtWidgets.QVBoxLayout(self)
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(QtWidgets.QLabel("Window:"))
+        self.win = window_combo(120)
+        top.addWidget(self.win)
+        self.pause = QtWidgets.QCheckBox("Pause")
+        top.addWidget(self.pause)
+        self.cal_lbl = QtWidgets.QLabel("")
+        top.addWidget(self.cal_lbl, 1)
+        v.addLayout(top)
+
+        split = QtWidgets.QSplitter()
+        v.addWidget(split, 1)
+        left = QtWidgets.QWidget()
+        lv = QtWidgets.QVBoxLayout(left)
+        self.p_r = make_plot("Resistance R (calibrated)", "R", "Ohm")
+        self.c_r = curve(self.p_r, C["r"], "R")
+        self.p_x = make_plot("Reactance X (calibrated)", "X", "Ohm")
+        self.c_x = curve(self.p_x, C["xr"], "X")
+        self.p_br = make_plot("Breathing rate", "breaths/min")
+        self.c_br = curve(self.p_br, C["resp"], "rate", symbol="o")
+        self.p_po = make_plot("Sleep position", "")
+        self.c_po = self.p_po.plot([], [], pen=pg.mkPen("#444", width=2), stepMode="center")
+        ax = self.p_po.getAxis("left")
+        ax.setTicks([[(y, k) for k, y in POSTURE_Y.items() if y >= 0]])
+        self.p_po.setYRange(-0.5, 4.5)
+        for p in (self.p_x, self.p_br, self.p_po):
+            p.setXLink(self.p_r)
+        for p in (self.p_r, self.p_x, self.p_br, self.p_po):
+            lv.addWidget(p)
+        split.addWidget(left)
+
+        right = QtWidgets.QWidget()
+        rv = QtWidgets.QVBoxLayout(right)
+        self.p_sp = make_plot("Latest sweep: R and -X vs frequency", "Ohm", clock=False)
+        self.p_sp.setLabel("bottom", "frequency (kHz)")
+        self.p_sp.setLogMode(x=True, y=False)
+        # fixed decade ticks; pyqtgraph's automatic log ticks overlap on a narrow plot
+        self.p_sp.getAxis("bottom").setTicks(
+            [[(np.log10(k), str(k)) for k in (5, 10, 20, 50, 100, 200)], []])
+        self.c_sr = curve(self.p_sp, C["r"], "R", 2, symbol="o")
+        self.c_sx = curve(self.p_sp, C["xr"], "-X", 2, symbol="s")
+        self.p_ny = make_plot("Nyquist plot (last 10 sweeps, newest dark)", "-X (Ohm)", clock=False)
+        self.p_ny.setLabel("bottom", "R", units="Ohm")
+        self.ny_curves = []
+        self.p_ecw = make_plot("ECW index per sweep (R 200 kHz / R 5 kHz)", "")
+        self.c_ecw = curve(self.p_ecw, C["ecw"], "ECW index", 1.5, symbol="o")
+        self.table = QtWidgets.QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["f (kHz)", "R (Ohm)", "X (Ohm)", "|Z| (Ohm)", "phase (deg)"])
+        self.table.verticalHeader().setDefaultSectionSize(22)
+        self.table.setMinimumHeight(135)       # header + 4 frequency rows without scrolling
+        self.table.setMaximumHeight(160)
+        self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        for w in (self.p_sp, self.p_ny, self.p_ecw, self.table):
+            rv.addWidget(w)
+        split.addWidget(right)
+        split.setSizes([700, 500])
+        self.store.sweep_done.connect(self.on_sweep)
+
+    def on_sweep(self, sw):
+        pts = [sw["points"][k] for k in sorted(sw["points"])]
+        f = np.array([p["f"] for p in pts])
+        r = np.array([p["r"] for p in pts])
+        x = np.array([p["x"] for p in pts])
+        self.c_sr.setData(f / 1000, r)
+        self.c_sx.setData(f / 1000, -x)
+        self.table.setRowCount(len(pts))
+        for k, p in enumerate(pts):
+            for j, val in enumerate((p["f"] / 1000, p["r"], p["x"], p["mag"], p["ph"])):
+                self.table.setItem(k, j, QtWidgets.QTableWidgetItem(f"{val:.3f}"))
+        # Nyquist history
+        hist = self.store.sweeps[-10:]
+        for c in self.ny_curves:
+            self.p_ny.removeItem(c)
+        self.ny_curves = []
+        for k, s in enumerate(hist):
+            pp = [s["points"][i] for i in sorted(s["points"])]
+            shade = int(220 - 200 * (k + 1) / len(hist))
+            c = self.p_ny.plot([p["r"] for p in pp], [-p["x"] for p in pp],
+                               pen=pg.mkPen((shade, shade, 255 if k == len(hist) - 1 else shade), width=1.5),
+                               symbol="o", symbolSize=5, symbolBrush=(shade, shade, shade))
+            self.ny_curves.append(c)
+        st = self.store
+        if st.ecw_t:
+            self.c_ecw.setData(np.array(st.ecw_t), np.array(st.ecw_idx))
+
+    def refresh(self):
+        if self.pause.isChecked():
+            return
+        st = self.store
+        now = st.last_data_unix or time.time()
+        since = now - self.win.currentData()
+        b = st.bioz
+        tb = b.arr("t", since)
+        set_curve(self.c_r, tb, b.arr("r", since))
+        set_curve(self.c_x, tb, b.arr("x", since))
+        bt = np.array(st.br_t)
+        m = bt >= since
+        set_curve(self.c_br, bt[m], np.array(st.br_val, float)[m], max_gap_s=5)
+        if st.posture_t:
+            pt = np.array(st.posture_t + [now])
+            py = np.array([POSTURE_Y.get(p, -1) for p in st.posture_lbl], float)
+            self.c_po.setData(pt, py)
+        self.p_r.setXRange(since, now, padding=0)
+        cal = [c for c in st.cal.values()]
+        if cal:
+            ok = sum(c.ok for c in cal)
+            self.cal_lbl.setText(f"Calibration: {ok}/{len(cal)} frequencies valid (on-chip "
+                                 f"{cal[0].rcal_ohm:.1f} Ohm reference)")
+        else:
+            self.cal_lbl.setText("Calibration: none received yet (values shown uncalibrated)")
