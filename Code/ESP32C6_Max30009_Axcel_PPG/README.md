@@ -528,7 +528,7 @@ row has the same columns; a row fills only the columns that apply.
 | breath_rate_bpm, breath_source | Breathing rate and whether it came from BioZ or the accelerometer |
 | posture, tilt_deg | Sleep position and tilt from upright |
 | events_total | Breathing events so far |
-| nfv_change_pct, ecw_index | Neck fluid change %, extracellular fluid index |
+| nfv_ml, nfv_change_pct, ecw_index | Neck fluid volume (mL, Gavrilovic Eq. 1), its % change vs. first minute, extracellular fluid index |
 | note | Gap description, marks, calibration coefficients, log messages, events |
 
 Excel tip: Excel may hide the milliseconds in the `time` column. Select the
@@ -570,7 +570,7 @@ Each function's comment explains what, why and the source. Summary:
 | Motion cancellation | NLMS adaptive filter, accelerometer as reference | Removes impedance changes explained by movement | Widrow & Hoff 1960; Haykin 2002 |
 | Apnea / hypopnea | Amplitude drop ≥ 90 % / ≥ 30 % for ≥ 10 s vs 2-min baseline; hypopnea confirmed by ≥ 3 % SpO2 drop | AASM-style rules applied to an impedance proxy | Berry et al. 2012 |
 | Desaturation | SpO2 ≥ 3 % below 2-min max for ≥ 10 s | Oxygen desaturation index | Berry et al. 2012 |
-| Neck fluid change | ΔV% = (R_baseline / R − 1) × 100 from V = ρL²/R | Relative fluid change without knowing ρ | Kyle et al. 2004 |
+| Neck fluid volume | NFV = (ρ² L⁵ C² / (4π R²))^(1/3), ρ = 47 Ω·cm, R = 50 kHz resistance, L = voltage-electrode spacing, C = neck circumference (both entered on Home); ΔNFV% = ((R_baseline / R)^(2/3) − 1) × 100 | Mainly extracellular neck fluid; model fits a short, wide neck better than a long cylinder | Gavrilovic, Popovic & Yadollahi 2015 (EMBC, doi:10.1109/EMBC.2015.7319758), Eq. 1 |
 | ECW index | R_200kHz / R_5kHz | Share of extracellular fluid (rises with fluid shift into the neck) | Cole & Cole 1941; Kyle et al. 2004; White & Bradley 2013 |
 | Raw PPG (option) | Ratio of ratios, SpO2 = 110 − 25R | Only for a bare MAX30102 | Webster 1997 |
 

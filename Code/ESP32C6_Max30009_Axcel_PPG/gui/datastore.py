@@ -40,7 +40,7 @@ CSV_COLUMNS = [
     "hr_bpm", "spo2_pct", "ppg_red", "ppg_ir",
     "bioz_freq_hz", "bioz_i_counts", "bioz_q_counts", "z_real_ohm", "z_imag_ohm", "z_mag_ohm", "z_phase_deg",
     "cal_valid", "breath_rate_bpm", "breath_source", "posture", "tilt_deg",
-    "events_total", "nfv_change_pct", "ecw_index", "note",
+    "events_total", "nfv_ml", "nfv_change_pct", "ecw_index", "note",
 ]
 
 
@@ -227,10 +227,13 @@ class DataStore(QtCore.QObject):
         self.desats: list[dict] = []
         self.marks: list[tuple[float, str]] = []
         self.latest = dict(hr=None, spo2=None, breath=float("nan"), breath_src="", posture="Unknown",
-                           tilt=float("nan"), z_mag=float("nan"), z_ph=float("nan"), nfv=float("nan"),
+                           tilt=float("nan"), z_mag=float("nan"), z_ph=float("nan"), nfv=float("nan"), nfv_ml=float("nan"),
                            ecw=float("nan"), events=0, apneas=0, hypopneas=0, desats=0, hours=0.0)
         self.session_start = time.time()
         self.nfv_baseline_r = None
+        # neck size for the Gavrilovic NFV equation (cm); kept across sessions
+        self.neck_len_cm = getattr(self, "neck_len_cm", 0.0)
+        self.neck_circ_cm = getattr(self, "neck_circ_cm", 0.0)
         self._last_trend = 0.0
         self._last_events = 0.0
 
@@ -243,6 +246,12 @@ class DataStore(QtCore.QObject):
     def stop_recording(self):
         self.log.stop()
         self.recording_changed.emit("")
+
+    def set_neck_size(self, length_cm: float, circ_cm: float):
+        """Neck length (voltage-electrode spacing) and circumference for NFV."""
+        self.neck_len_cm, self.neck_circ_cm = float(length_cm), float(circ_cm)
+        self._row(time.time(), None, "log",
+                  note=f"neck size L={self.neck_len_cm:.1f} cm C={self.neck_circ_cm:.1f} cm (NFV, Gavrilovic 2015)")
 
     def add_mark(self, text: str):
         t = time.time()
@@ -518,6 +527,7 @@ class DataStore(QtCore.QObject):
                     self.nfv_baseline_r = float(np.nanmedian(self.trend_r[:6]))
                 if self.nfv_baseline_r:
                     self.latest["nfv"] = float(P.nfv_change_pct(rm, self.nfv_baseline_r))
+                self.latest["nfv_ml"] = float(P.nfv_ml(rm, self.neck_len_cm, self.neck_circ_cm))
 
         # Breathing events on the last 5 minutes, every 5 s
         if now - self._last_events >= 5:
@@ -529,6 +539,7 @@ class DataStore(QtCore.QObject):
         self._row(t_end, None, "computed", breath_rate_bpm=_fmt(rate), breath_source=src,
                   posture=self.latest["posture"], tilt_deg=_fmt(self.latest["tilt"]),
                   events_total=self.latest["events"], nfv_change_pct=_fmt(self.latest["nfv"]),
+                  nfv_ml=_fmt(self.latest["nfv_ml"], 1),
                   ecw_index=_fmt(self.latest["ecw"]),
                   motion_rms_mg=self.status.motion_rms_mg if self.status else "")
         out.update(self.latest)

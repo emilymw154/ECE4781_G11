@@ -97,6 +97,35 @@ class HomeTab(QtWidgets.QWidget):
         # ------------------------------------------------------ settings --
         sg = QtWidgets.QGroupBox("Device settings (sent live)")
         f = QtWidgets.QFormLayout(sg)
+        # Wearer's neck size: GUI only, used by the NFV equation (Gavrilovic et al. 2015).
+        # Remembered between runs (QSettings).
+        f.addRow(QtWidgets.QLabel("<b>Wearer neck size</b> (for NFV)"))
+        self._qs = QtCore.QSettings("NeckBioZ", "GUI")
+
+        def cm_box(key, tip):
+            s = QtWidgets.QDoubleSpinBox()
+            s.setRange(0.0, 100.0)
+            s.setDecimals(1)
+            s.setSingleStep(0.5)
+            s.setSuffix(" cm")
+            s.setSpecialValueText("not set")          # shown at 0.0
+            s.setKeyboardTracking(False)
+            s.setToolTip(tip)
+            try:
+                s.setValue(float(self._qs.value(key, 0.0)))
+            except (TypeError, ValueError):
+                s.setValue(0.0)
+            s.valueChanged.connect(self._neck_changed)
+            return s
+
+        self.neck_len = cm_box("neck_len_cm", "Neck length L: tape distance between the two VOLTAGE (sense) "
+                                              "electrodes, measured before lying down (Gavrilovic et al. 2015).")
+        self.neck_circ = cm_box("neck_circ_cm", "Neck circumference C: tape around the neck just above the "
+                                                "cricothyroid cartilage, measured supine (Gavrilovic et al. 2015).")
+        f.addRow("Neck length", self.neck_len)
+        f.addRow("Neck circumference", self.neck_circ)
+        self.store.set_neck_size(self.neck_len.value(), self.neck_circ.value())
+
         self.mode = QtWidgets.QComboBox()
         self.mode.addItems(["Demo (always on)", "Use (schedule + motion)"])
         self.mode.currentIndexChanged.connect(lambda i: self.app.send(f"MODE {'USE' if i else 'DEMO'}"))
@@ -165,7 +194,7 @@ class HomeTab(QtWidgets.QWidget):
         self.tiles = {}
         spec = [("hr", "Heart rate (estimate)", "beats/min"), ("spo2", "SpO2 (uncalibrated)", "%"), ("breath", "Breathing rate", "breaths/min"),
                 ("posture", "Sleep position", ""), ("motion", "Motion", "mg RMS"), ("events", "Breathing events", ""),
-                ("z", "Neck impedance |Z| (50 kHz)", "Ohm"), ("nfv", "Neck fluid change", "% vs. first minute"),
+                ("z", "Neck impedance |Z| (50 kHz)", "Ohm"), ("nfv", "Neck fluid volume (ECW)", "mL"),
                 ("ecw", "ECW index (R 200k / R 5k)", ""), ("state", "Recording state", ""),
                 ("sensors", "Sensors", ""), ("link", "Bluetooth", "")]
         for k, (key, title, unit) in enumerate(spec):
@@ -215,6 +244,13 @@ class HomeTab(QtWidgets.QWidget):
             f"{', '.join(f'{f / 1000:.1f}' for f in i.freqs_hz)} kHz"))
 
     # -------------------------------------------------------------- slots --
+    def _neck_changed(self, *_):
+        L, Cc = self.neck_len.value(), self.neck_circ.value()
+        self._qs.setValue("neck_len_cm", L)
+        self._qs.setValue("neck_circ_cm", Cc)
+        self.store.set_neck_size(L, Cc)
+        self.log(f"Neck size set: length {L:.1f} cm, circumference {Cc:.1f} cm")
+
     def log(self, text):
         self.logbox.appendPlainText(time.strftime("%H:%M:%S  ") + text)
 
@@ -329,7 +365,12 @@ class HomeTab(QtWidgets.QWidget):
         self.tiles["events"].set(f"{d['events']}", f"{d['apneas']} apnea, {d['hypopneas']} hypopnea, "
                                  f"{d['desats']} SpO2 dips; {fnum(per_h)} / hour (screening only)")
         self.tiles["z"].set(fnum(d["z_mag"], 2), f"phase {fnum(d['z_ph'], 2)} deg")
-        self.tiles["nfv"].set(fnum(d["nfv"], 2), "positive = more fluid")
+        if d.get("nfv_ml") is not None and d["nfv_ml"] == d["nfv_ml"]:      # not NaN
+            self.tiles["nfv"].u.setText("mL")
+            self.tiles["nfv"].set(fnum(d["nfv_ml"], 1), f"{fnum(d['nfv'], 2)} % vs. first minute")
+        else:
+            self.tiles["nfv"].u.setText("% vs. first minute")
+            self.tiles["nfv"].set(fnum(d["nfv"], 2), "enter neck length and circumference for mL")
         self.tiles["ecw"].set(fnum(d["ecw"], 3), "from the last sweep")
 
         # plots

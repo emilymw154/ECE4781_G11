@@ -147,16 +147,20 @@ EQ: dict[str, dict] = {
             "so slow fluid changes are visible.",
         src="datastore.py: compute", used="Home trend, Compensated 2"),
     "nfv": dict(
-        title="Neck fluid volume change",
-        eqs=[r"V=\frac{\rho L^2}{R}\ \Rightarrow\ V\propto\frac{1}{R}",
-             r"\Delta V\,\%=\left(\frac{R_{base}}{R_{now}}-1\right)\times 100"],
-        vars=[(r"\rho", "resistivity of the fluid (unknown, cancels out)", "Ohm m"),
-              (r"L", "electrode spacing (fixed, cancels out)", "m"),
-              (r"R_{base}", "median of the first six 10 s trend points (first minute)", "Ohm"),
-              (r"R_{now}", "latest 10 s trend median", "Ohm")],
-        why="Relative change avoids needing absolute rho for the neck (Kyle et al. 2004). "
-            "Positive = more fluid in the neck.",
-        src="processing.py: nfv_change_pct", used="Home tile, Compensated 4"),
+        title="Neck fluid volume, extracellular (Gavrilovic et al. 2015)",
+        eqs=[r"\mathrm{NFV}=\left(\frac{\rho^2 L^5 C^2}{4\pi R^2}\right)^{1/3}",
+             r"\Delta\mathrm{NFV}\,\%=\left[\left(\frac{R_{base}}{R_{now}}\right)^{2/3}-1\right]\times 100"],
+        vars=[(r"R", "neck resistance at 50 kHz (10 s still median); mostly extracellular fluid", "Ohm"),
+              (r"\rho", "extracellular-fluid resistivity used by the paper", "47 Ohm cm"),
+              (r"L", "neck length: distance between the two voltage electrodes (Home tab)", "cm"),
+              (r"C", "neck circumference above the cricothyroid cartilage (Home tab)", "cm"),
+              (r"\mathrm{NFV}", "neck fluid volume; cm^3 = mL", "mL"),
+              (r"R_{base}", "median of the first six 10 s trend points (first minute)", "Ohm")],
+        why="Eq. 1 of Gavrilovic, Popovic & Yadollahi (EMBC 2015): a model using both neck length and "
+            "circumference, because the neck is too short for the long-cylinder model. At 50 kHz the "
+            "current mainly measures extracellular water. With L and C fixed, NFV is proportional to "
+            "R^(-2/3), so the % change needs no neck size.",
+        src="processing.py: nfv_ml, nfv_change_pct", used="Home NFV tile, Compensated 4, CSV nfv_ml"),
     "ecw": dict(
         title="ECW index (extracellular water share)",
         eqs=[r"\mathrm{ECW}=\frac{R_{high}}{R_{low}}=\frac{R_{200\,kHz}}{R_{5\,kHz}}"],

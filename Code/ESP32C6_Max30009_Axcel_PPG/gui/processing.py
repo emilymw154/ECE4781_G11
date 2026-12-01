@@ -15,7 +15,7 @@ Contents
   5. Motion                                 motion_rms (same algorithm as firmware)
   6. Motion-artifact cancellation           nlms_cancel
   7. Apnea / hypopnea / desaturation events detect_breathing_events, detect_desaturations
-  8. Fluid indices                          nfv_change_pct, ecw_fraction_index
+  8. Fluid indices                          nfv_ml, nfv_change_pct, ecw_fraction_index
   9. Raw PPG (only with a bare MAX30102)    ppg_hr_spo2
 """
 from __future__ import annotations
@@ -419,19 +419,39 @@ def detect_desaturations(t, spo2, drop_pct=3.0, min_dur_s=10.0, baseline_s=120.0
 # ============================================================================
 
 
-def nfv_change_pct(r_now, r_baseline):
-    """Relative change in neck fluid volume from resistance.
+RHO_ECF_OHM_CM = 47.0   # extracellular fluid resistivity, Gavrilovic et al. 2015 (Eq. 1)
 
-    For a conductor of length L and resistivity rho, volume V = rho L^2 / R
-    (Kyle et al. 2004). With the same electrodes (same L) and the same fluid
-    (same rho), V is proportional to 1/R, so
-        change in V (%) = (R_baseline / R_now - 1) x 100.
-    Positive = more fluid in the neck (lower resistance). This avoids needing
-    an absolute rho, which is not known for the neck. The proposal's absolute
-    NFV model (Gavrilovic et al. 2015) could replace this once its constants
-    are taken from that paper.
+
+def nfv_ml(r_ohm, neck_len_cm, neck_circ_cm, rho_ohm_cm: float = RHO_ECF_OHM_CM):
+    """Neck fluid volume (mainly extracellular) in mL, Gavrilovic et al. 2015, Eq. 1:
+
+        NFV = ( rho^2 L^5 C^2 / (4 pi R^2) )^(1/3)
+
+    R   : neck resistance at 50 kHz (mainly extracellular fluid at this frequency)
+    L   : neck length = distance between the two VOLTAGE electrodes (cm)
+    C   : neck circumference above the cricothyroid cartilage (cm)
+    rho : extracellular-fluid resistivity, 47 Ohm cm (value used in the paper)
+    Units: (Ohm^2 cm^2 * cm^5 * cm^2 / Ohm^2)^(1/3) = cm^3 = mL.
+    The paper uses this instead of the long-cylinder model (V = rho L^2 / R)
+    because the neck is not much longer than it is wide.
+    Returns NaN when L or C is not set (<= 0).
     """
-    return (np.asarray(r_baseline, float) / np.asarray(r_now, float) - 1.0) * 100.0
+    r = np.asarray(r_ohm, float)
+    if not neck_len_cm or not neck_circ_cm or neck_len_cm <= 0 or neck_circ_cm <= 0:
+        return np.full(r.shape, np.nan) if r.shape else float("nan")
+    return np.cbrt((rho_ohm_cm ** 2) * neck_len_cm ** 5 * neck_circ_cm ** 2 / (4.0 * math.pi * r ** 2))
+
+
+def nfv_change_pct(r_now, r_baseline):
+    """Percent change in NFV from the first-minute baseline, using Eq. 1.
+
+    With the same electrodes (L) and the same circumference (C), Eq. 1 gives
+    NFV proportional to R^(-2/3), so
+        change (%) = ( (R_baseline / R_now)^(2/3) - 1 ) x 100
+    L, C and rho cancel, so this works even before neck size is entered.
+    Positive = more fluid in the neck (lower resistance).
+    """
+    return (np.power(np.asarray(r_baseline, float) / np.asarray(r_now, float), 2.0 / 3.0) - 1.0) * 100.0
 
 
 def ecw_fraction_index(r_low, r_high):

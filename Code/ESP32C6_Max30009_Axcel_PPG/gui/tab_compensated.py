@@ -84,8 +84,9 @@ class CompensatedTab(QtWidgets.QWidget):
         # 4 fluid
         w4 = QtWidgets.QWidget()
         l4 = QtWidgets.QVBoxLayout(w4)
-        self.p4a = make_plot("Neck fluid change (from 50 kHz resistance)", "change", "%")
-        self.c4 = curve(self.p4a, C["nfv"], "delta NFV %", 1.5, symbol="o")
+        self.p4a = make_plot("Neck fluid volume, extracellular (Gavrilovic et al. 2015, 50 kHz R)", "NFV", "mL")
+        self.c4 = curve(self.p4a, C["nfv"], "NFV", 1.5, symbol="o")
+        self.p4a.getAxis("left").enableAutoSIPrefix(False)      # keep "mL", never "kmL"
         self.p4b = make_plot("ECW index (R high / R low frequency)", "")
         self.p4b.setXLink(self.p4a)
         self.c4e = curve(self.p4b, C["ecw"], "ECW index", 1.5, symbol="o")
@@ -204,10 +205,18 @@ class CompensatedTab(QtWidgets.QWidget):
 
     def _fluid(self, since, now):
         st = self.store
-        if st.trend_t and st.nfv_baseline_r:
+        if st.trend_t:
             t = np.array(st.trend_t)
-            nfv = P.nfv_change_pct(np.array(st.trend_r), st.nfv_baseline_r)
-            set_curve(self.c4, t, nfv, max_gap_s=60)
+            r = np.array(st.trend_r)
+            ml = P.nfv_ml(r, st.neck_len_cm, st.neck_circ_cm)
+            if np.isfinite(ml).any():
+                self.p4a.setLabel("left", "NFV", units="mL")
+                self.p4a.setTitle("Neck fluid volume, extracellular (Gavrilovic et al. 2015, 50 kHz R)", size="10pt")
+                set_curve(self.c4, t, ml, max_gap_s=60)
+            elif st.nfv_baseline_r:
+                self.p4a.setLabel("left", "change", units="%")
+                self.p4a.setTitle("Neck fluid change vs. first minute (enter neck size on Home for mL)", size="10pt")
+                set_curve(self.c4, t, P.nfv_change_pct(r, st.nfv_baseline_r), max_gap_s=60)
         if st.ecw_t:
             self.c4e.setData(np.array(st.ecw_t), np.array(st.ecw_idx))
 

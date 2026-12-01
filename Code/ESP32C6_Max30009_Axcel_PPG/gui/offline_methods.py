@@ -401,8 +401,9 @@ METHODS = [
            m_welch, [Param("seg_s", "Segment (s)", 60, 2, 3600, 1)]),
     Method(16, "Motion RMS (recomputed from accelerometer)", "Same movement measure as the device, so you can "
            "try other thresholds offline.", m_motion_rms, []),
-    Method(17, "Neck fluid change % (from resistance)", "Delta NFV % = (R_baseline / R - 1) x 100 "
-           "(from V = rho L^2 / R, Kyle et al. 2004). Positive = more neck fluid.", m_nfv,
+    Method(17, "Neck fluid change % (from resistance)", "Delta NFV % = ((R_baseline / R)^(2/3) - 1) x 100 "
+           "(from NFV = (rho^2 L^5 C^2 / (4 pi R^2))^(1/3), Gavrilovic et al. 2015). Positive = more neck fluid.",
+           m_nfv,
            [Param("baseline_min", "Baseline (min)", 1.0, 0.1, 120, 0.5)]),
 ]
 BY_NUM = {m.num: m for m in METHODS}
