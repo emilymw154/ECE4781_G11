@@ -242,7 +242,7 @@ class CalibrationTab(QtWidgets.QWidget):
         self.summary.setText(f"{len(self.rows)} paired rows | {hr_txt} | {sp_txt}")
 
     def fit_model(self):
-        """New named calibration: SpO2 = A - 25 R, A = mean(finger + 25 R).
+        """New named calibration: SpO2 = A - 25 R, A = median(finger + 25 R).
         Needs one or more paired readings; no SpO2 range is required."""
         import spo2_cal
         valid = [r for r in self.rows if np.isfinite(r['ratio_r']) and np.isfinite(r['finger_spo2'])]
@@ -265,7 +265,9 @@ class CalibrationTab(QtWidgets.QWidget):
         self.model_label.setText(
             f"Added '{cal.name}': SpO₂ = {a:.2f} − 25 × R (n={len(valid)}, fit error {rmse:.1f} %). It is now "
             "selected in the Home tab's SpO₂ dropdown and used on every tab except this one. The slope is not "
-            "calibrated; this corrects the constant offset near the measured SpO₂.")
+            "calibrated; this corrects the constant offset near the measured SpO₂. "
+            f"It reads 100 % whenever R < {(a - 100) / P.SPO2_B:.2f}, so it only holds while the sensor stays "
+            "where it was during these readings; recalibrate after moving it.")
 
     def show_model(self, a):
         """Fill this tab's 'Neck SpO2 cal*' column with SpO2 = a - 25 R."""

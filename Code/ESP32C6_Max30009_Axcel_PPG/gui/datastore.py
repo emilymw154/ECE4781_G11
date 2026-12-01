@@ -227,7 +227,7 @@ class DataStore(QtCore.QObject):
         self.events: list[dict] = []
         self.desats: list[dict] = []
         self.marks: list[tuple[float, str]] = []
-        self.latest = dict(hr=None, spo2=None, breath=float("nan"), breath_src="", posture="Unknown",
+        self.latest = dict(hr=None, spo2=None, spo2_r=float("nan"), spo2_raw=float("nan"), breath=float("nan"), breath_src="", posture="Unknown",
                            tilt=float("nan"), z_mag=float("nan"), z_ph=float("nan"), nfv=float("nan"), nfv_ml=float("nan"),
                            ecw=float("nan"), events=0, apneas=0, hypopneas=0, desats=0, hours=0.0)
         self.session_start = time.time()
@@ -269,6 +269,7 @@ class DataStore(QtCore.QObject):
             self.spo2 = list(np.where(np.isfinite(r), new, old))
             if np.isfinite(r[-1]):
                 self.latest["spo2"] = round(float(new[-1]))
+                self.latest["spo2_raw"] = float(self.spo2_a - self.spo2_b * r[-1])
         self._row(time.time(), None, "log",
                   note=f"SpO2 calibration '{name}': SpO2 = {self.spo2_a:.3f} - {self.spo2_b:g} R")
 
@@ -535,6 +536,9 @@ class DataStore(QtCore.QObject):
                                             spo2_a=self.spo2_a, spo2_b=self.spo2_b, return_ratio=True)
             self.latest["hr"] = None if np.isnan(hr) else round(hr)
             self.latest["spo2"] = None if np.isnan(spo2) else round(spo2)
+            # unclipped A - B R: shows when a calibration puts every reading above 100 %
+            self.latest["spo2_r"] = ratio
+            self.latest["spo2_raw"] = self.spo2_a - self.spo2_b * ratio
             self.vitals_t.append(t_end)
             self.vitals_r.append(ratio)
             self.hr.append(hr)

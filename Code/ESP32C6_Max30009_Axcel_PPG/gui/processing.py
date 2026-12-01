@@ -484,17 +484,19 @@ SPO2_B = 25.0            # textbook slope; kept fixed by the one-point offset ca
 def spo2_offset_calibration(ratios, finger_spo2):
     """One-point (offset) SpO2 calibration for SpO2 = A - B R with B = 25 fixed.
 
-        A = mean( SpO2_finger + B R )      over every paired reading
+        A = median( SpO2_finger + B R )    over every paired reading
 
     Works from a single paired reading and does not need a range of SpO2
     values (a full slope fit would need readings spread over several %,
     which cannot be produced safely in healthy volunteers). It removes this
     sensor/placement's constant bias at the measured SpO2 level; it cannot
-    correct a wrong slope. Returns NaN if there is no valid pair."""
+    correct a wrong slope. The median (not the mean) keeps one bad window,
+    e.g. a motion or contact glitch, from shifting A. Returns NaN if there is
+    no valid pair."""
     r = np.asarray(ratios, float)
     s = np.asarray(finger_spo2, float)
     ok = np.isfinite(r) & np.isfinite(s)
-    return float(np.mean(s[ok] + SPO2_B * r[ok])) if ok.any() else float("nan")
+    return float(np.median(s[ok] + SPO2_B * r[ok])) if ok.any() else float("nan")
 
 
 def ppg_hr_spo2(red, ir, fs: float, spo2_a: float = SPO2_A_DEFAULT, spo2_b: float = SPO2_B,

@@ -411,8 +411,16 @@ class HomeTab(QtWidgets.QWidget):
     def on_computed(self, d):
         st = self.store
         self.tiles["hr"].set(fnum(d["hr"], 0), "MAX30102 estimate; compare with reference")
-        self.tiles["spo2"].set(fnum(d["spo2"], 0), "Research estimate only; not clinically validated",
-                                color="#d62728" if d["spo2"] and d["spo2"] < 90 else None)
+        r, raw = d.get("spo2_r", float("nan")), d.get("spo2_raw", float("nan"))
+        if raw == raw and raw > 100.5:
+            # clipped: say so instead of showing a plain, believable 100
+            sub = (f"R {r:.2f} gives {raw:.0f} %, clipped to 100. This calibration does not match the "
+                   "current sensor placement; recalibrate or pick another.")
+            self.tiles["spo2"].set(fnum(d["spo2"], 0) + "*", sub, color="#ff7f0e")
+        else:
+            sub = (f"R {r:.2f}; " if r == r else "") + "research estimate only; not clinically validated"
+            self.tiles["spo2"].set(fnum(d["spo2"], 0), sub,
+                                   color="#d62728" if d["spo2"] and d["spo2"] < 90 else None)
         self.tiles["breath"].set(fnum(d["breath"], 1), f"from {d['breath_src']}" if d["breath_src"] else
                                  "needs ~30 s of still data")
         self.tiles["posture"].set(d["posture"], f"tilt {fnum(d['tilt'], 0)} deg from upright",

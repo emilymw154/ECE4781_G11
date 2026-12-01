@@ -6,7 +6,7 @@ Every calibration is a straight line   SpO2 = A - B * R
 textbook A = 110, B = 25.
 
 New calibrations are made on the Calibration tab with a FIXED slope B = 25
-and a fitted intercept A = mean(SpO2_finger + 25 R) (one reading is enough;
+and a fitted intercept A = median(SpO2_finger + 25 R) (one reading is enough;
 no SpO2 range is needed). The library lives in spo2_calibrations.json next to
 this file, so it travels with the code; the Home tab's dropdown picks which
 one the GUI uses.
@@ -45,6 +45,7 @@ class SpO2Cal:
             s += f" at {self.spo2_range}"
         if self.rmse == self.rmse:
             s += f"; fit error (RMSE) {self.rmse:.1f} %"
+        s += f". Reads 100 % or more whenever R < {(self.a - 100) / self.b:.2f}"
         return s + ". " + self.note
 
 

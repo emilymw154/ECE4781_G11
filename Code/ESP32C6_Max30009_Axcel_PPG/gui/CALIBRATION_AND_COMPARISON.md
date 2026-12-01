@@ -14,7 +14,7 @@ The firmware's MAX30102 sample rate is 100 Hz (`MAX30102_SAMPLE_HZ` in `ESP32_C6
 Every SpO2 line is `SpO2 = A - B R`, with `R = (AC_red / DC_red) / (AC_IR / DC_IR)`.
 
 * **Uncalibrated (110 - 25 R)** is the textbook line.
-* **Make SpO₂ calibration** (Calibration tab) keeps `B = 25` and sets `A = mean(SpO2_finger + 25 R)` over every paired reading in the table (one is enough, no SpO2 range needed). You name it; it is saved to `gui/spo2_calibrations.json` and added to the Home dropdown and selected.
+* **Make SpO₂ calibration** (Calibration tab) keeps `B = 25` and sets `A = median(SpO2_finger + 25 R)` over every paired reading in the table (one is enough, no SpO2 range needed; the median ignores a single glitched window). R depends strongly on sensor placement and contact, so a calibration only holds for the placement it was made in: it reads 100 % whenever `R < (A - 100)/25`, and the Home SpO2 tile turns orange with a `*` when that happens. You name it; it is saved to `gui/spo2_calibrations.json` and added to the Home dropdown and selected.
 * The dropdown choice applies to every tab except Calibration (which always shows raw), and SpO2 values already in memory are re-computed when you switch. **Save settings** remembers the choice; **Remove** deletes a calibration.
 
 ### Emily neck 2026-12-01 (n=11)
