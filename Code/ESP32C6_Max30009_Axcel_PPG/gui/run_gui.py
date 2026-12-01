@@ -26,7 +26,27 @@ from PyQt5 import QtCore, QtGui, QtWidgets  # noqa: E402
 from main_window import MainWindow  # noqa: E402
 
 
+def _log_errors_when_windowless():
+    """Opened with pythonw (the double-click launcher) there is no console, so
+    a crash would vanish silently. Send errors to gui_error.log instead and
+    show them in a message box."""
+    if sys.stderr is not None and sys.stdout is not None:
+        return
+    log = open(os.path.join(HERE, "gui_error.log"), "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = log
+
+    def hook(kind, err, tb):
+        import traceback
+        text = "".join(traceback.format_exception(kind, err, tb))
+        log.write(text)
+        if QtWidgets.QApplication.instance() is not None:
+            QtWidgets.QMessageBox.critical(None, "NeckBioZ GUI error",
+                                           text[-1500:] + "\n\nAlso saved to gui_error.log")
+    sys.excepthook = hook
+
+
 def main():
+    _log_errors_when_windowless()
     ap = argparse.ArgumentParser(description="NeckBioZ GUI")
     ap.add_argument("--sim", action="store_true", help="connect to the simulator at start")
     ap.add_argument("--open", metavar="CSV", help="open a recording in the Offline tab")
@@ -48,10 +68,16 @@ def main():
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("Fusion")
     w = MainWindow(a.folder)
+    # Open invisible, let every tab finish its first layout pass (the pages
+    # resize two or three times as they fit the screen, and on small screens
+    # the window goes from its normal size to maximized), then appear in one
+    # step. Without this Windows paints each of those steps: a visible flicker.
+    w.setWindowOpacity(0.0)
     if w.start_maximized:
         w.showMaximized()
     else:
         w.show()
+    QtCore.QTimer.singleShot(150, lambda: w.setWindowOpacity(1.0))
     if a.sim or a.selftest:
         w.home.source.setCurrentIndex(1)
         w.connect_source(True)
