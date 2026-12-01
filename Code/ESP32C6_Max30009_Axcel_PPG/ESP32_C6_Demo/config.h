@@ -41,7 +41,7 @@
 //                            heart rate and SpO2 about every 4 s. No raw waveform.
 //   Uncommented:             bare MAX30102 breakout. Streams the raw red and
 //                            infrared light waveform; the GUI computes HR/SpO2.
-// #define USE_MAX30102_RAW
+#define USE_MAX30102_RAW      // on: your build uses the bare MAX30102 (raw red/IR to the GUI)
 
 // ---------------------------------------------------------------------------
 //  [HOME] Power-on defaults for the GUI-adjustable settings
