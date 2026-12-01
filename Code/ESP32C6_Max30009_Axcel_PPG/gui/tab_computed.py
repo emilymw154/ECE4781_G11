@@ -17,6 +17,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt5 import QtWidgets
 
+from equations import beside
 from plots import C, POSTURE_COLORS, PauseHistory, curve, in_window, make_plot, pause_box, set_curve, window_combo
 
 POSTURE_Y = {"Inverted": 5, "Upright": 4, "Supine": 3, "Prone": 2, "Right side": 1, "Left side": 0, "Unknown": -1}
@@ -57,8 +58,9 @@ class ComputedTab(QtWidgets.QWidget):
         self.p_po.setYRange(-0.5, 5.5)
         for p in (self.p_x, self.p_br, self.p_po):
             p.setXLink(self.p_r)
-        for p in (self.p_r, self.p_x, self.p_br, self.p_po):
-            lv.addWidget(p)
+        for p, key in ((self.p_r, "computed_r"), (self.p_x, "computed_x"), (self.p_br, "computed_br"),
+                       (self.p_po, "computed_posture")):
+            lv.addWidget(beside(p, key))
         split.addWidget(left)
 
         right = QtWidgets.QWidget()
@@ -82,8 +84,9 @@ class ComputedTab(QtWidgets.QWidget):
         self.table.setMinimumHeight(135)       # header + 4 frequency rows without scrolling
         self.table.setMaximumHeight(160)
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
-        for w in (self.p_sp, self.p_ny, self.p_ecw, self.table):
-            rv.addWidget(w)
+        for w, key in ((self.p_sp, "computed_sweep"), (self.p_ny, "computed_nyquist"),
+                       (self.p_ecw, "computed_ecw"), (self.table, None)):
+            rv.addWidget(beside(w, key) if key else w)
         split.addWidget(right)
         split.setSizes([700, 500])
         self.store.sweep_done.connect(self.on_sweep)

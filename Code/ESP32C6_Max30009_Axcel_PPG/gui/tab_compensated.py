@@ -25,6 +25,7 @@ import pyqtgraph as pg
 from PyQt5 import QtWidgets
 
 import processing as P
+from equations import beside
 from plots import C, POSTURE_COLORS, Regions, curve, make_plot, pause_box, set_curve, window_combo
 
 
@@ -52,7 +53,7 @@ class CompensatedTab(QtWidgets.QWidget):
         self.c1_raw = curve(self.p1, "#bbbbbb", "before motion cancellation", 1.0)
         self.c1_cmp = curve(self.p1, C["comp"], "after NLMS motion cancellation", 1.5)
         self.r1 = Regions(self.p1)
-        self.tabs.addTab(self.p1, "1  Respiration (motion-compensated)")
+        self.tabs.addTab(beside(self.p1, "comp_resp"), "1  Respiration (motion-compensated)")
 
         # 2 impedance by posture
         self.p2 = make_plot("Neck resistance trend by sleep position (movement excluded)", "R", "Ohm")
@@ -62,7 +63,7 @@ class CompensatedTab(QtWidgets.QWidget):
                                          symbolPen=None, name=name)
         self.s2_moving = self.p2.plot([], [], pen=None, symbol="o", symbolSize=7, symbolBrush=None,
                                       symbolPen=pg.mkPen("#999"), name="excluded (moving)")
-        self.tabs.addTab(self.p2, "2  Neck impedance (motion-gated)")
+        self.tabs.addTab(beside(self.p2, "comp_posture"), "2  Neck impedance (motion-gated)")
 
         # 3 HR / SpO2
         w3 = QtWidgets.QWidget()
@@ -76,8 +77,8 @@ class CompensatedTab(QtWidgets.QWidget):
         self.c3_sp = self.p3b.plot([], [], pen=pg.mkPen(C["spo2"]), symbol="s", symbolSize=6,
                                    symbolBrush=C["spo2"], name="still", connect="finite")
         self.c3_spm = self.p3b.plot([], [], pen=None, symbol="s", symbolSize=6, symbolBrush="#aaa", name="moving")
-        l3.addWidget(self.p3a)
-        l3.addWidget(self.p3b)
+        l3.addWidget(beside(self.p3a, "comp_hr"))
+        l3.addWidget(beside(self.p3b, "comp_spo2"))
         self.tabs.addTab(w3, "3  HR / SpO2 (motion-gated)")
 
         # 4 fluid
@@ -88,8 +89,8 @@ class CompensatedTab(QtWidgets.QWidget):
         self.p4b = make_plot("ECW index (R high / R low frequency)", "")
         self.p4b.setXLink(self.p4a)
         self.c4e = curve(self.p4b, C["ecw"], "ECW index", 1.5, symbol="o")
-        l4.addWidget(self.p4a)
-        l4.addWidget(self.p4b)
+        l4.addWidget(beside(self.p4a, "comp_nfv"))
+        l4.addWidget(beside(self.p4b, "comp_ecw"))
         self.tabs.addTab(w4, "4  Fluid index")
 
         # 5 events
@@ -105,8 +106,8 @@ class CompensatedTab(QtWidgets.QWidget):
                                  symbolBrush=C["spo2"], connect="finite")
         self.r5b = Regions(self.p5b)
         self.ev_lbl = QtWidgets.QLabel("")
-        l5.addWidget(self.p5, 2)
-        l5.addWidget(self.p5b, 1)
+        l5.addWidget(beside(self.p5, "comp_events"), 2)
+        l5.addWidget(beside(self.p5b, "comp_desat"), 1)
         l5.addWidget(self.ev_lbl)
         self.tabs.addTab(w5, "5  Apnea events")
         self._last = 0.0

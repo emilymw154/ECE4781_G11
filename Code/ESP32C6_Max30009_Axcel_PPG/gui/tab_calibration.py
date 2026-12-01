@@ -12,6 +12,7 @@ import numpy as np
 from PyQt5 import QtWidgets
 
 import processing as P
+from equations import beside
 from plots import make_plot, curve, C
 
 PPG_FS_HZ = 100.0  # ESP32_C6_Demo/config.h: MAX30102_SAMPLE_HZ
@@ -66,7 +67,7 @@ class CalibrationTab(QtWidgets.QWidget):
         self.cr = curve(self.plot, C['red'], 'Red')
         self.ci = curve(self.plot, C['ir'], 'IR')
         self.plot.setMinimumHeight(140)
-        root.addWidget(self.plot)
+        root.addWidget(beside(self.plot, "cal_ppg"))
 
         self.table = QtWidgets.QTableWidget(0, 10)
         self.table.setHorizontalHeaderLabels([

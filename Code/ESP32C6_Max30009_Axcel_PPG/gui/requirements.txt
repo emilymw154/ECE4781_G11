@@ -5,3 +5,4 @@ scipy>=1.10
 pandas>=2.0
 PyWavelets>=1.4
 bleak>=0.22
+matplotlib>=3.7

@@ -17,6 +17,7 @@ import numpy as np
 import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
+from equations import beside
 from plots import C, PauseHistory, Regions, curve, in_window, make_plot, pause_box, set_curve, window_combo
 
 
@@ -67,9 +68,11 @@ class RawTab(QtWidgets.QWidget):
             col = QtWidgets.QWidget()
             lay = QtWidgets.QVBoxLayout(col)
             lay.setContentsMargins(0, 0, 0, 0)
+            eq_key = {id(self.p_vitals): "raw_vitals", id(self.p_mo): "raw_motion"}
             for plot in plots:
                 plot.setMinimumHeight(100)
-                lay.addWidget(plot, 1)
+                key = eq_key.get(id(plot))
+                lay.addWidget(beside(plot, key) if key else plot, 1)
             split.addWidget(col)
         split.setSizes([600, 600])
 

@@ -17,6 +17,7 @@ import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
 import protocol as pr
+from equations import beside
 from plots import C, POSTURE_COLORS, Tile, curve, fnum, label, make_plot, set_curve, window_combo
 
 
@@ -196,8 +197,8 @@ class HomeTab(QtWidgets.QWidget):
         self.p_motion.setTitle(None)
         self.p_trend.setMinimumHeight(90)
         self.p_motion.setMinimumHeight(60)
-        right.addWidget(self.p_trend, 2)
-        right.addWidget(self.p_motion, 1)
+        right.addWidget(beside(self.p_trend, "home_trend"), 2)
+        right.addWidget(beside(self.p_motion, "home_motion"), 1)
 
         # ----------------------------------------------------------- log --
         self.logbox = QtWidgets.QPlainTextEdit()
