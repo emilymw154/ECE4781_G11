@@ -5,13 +5,15 @@ bioimpedance (BioZ: how strongly tissue opposes a tiny AC current), motion,
 posture, heart rate and SpO2 (blood-oxygen saturation), and streams them to a
 PC over Bluetooth LE.
 
-Status: compiled for both boards on ESP32 Arduino cores 3.3.x and 4.0.x
-(cloud: 3.3.13 and 4.0.0; Windows Arduino IDE: 3.3.4), and the GUI was tested
-end to end against the built-in simulator on Windows (Python 3.11). The
-Bluetooth link was tested with a bare XIAO ESP32-C3 (no sensors wired): it
-connects, sends status, and takes settings from the GUI. **No sensor has been
-tested on real hardware yet.** For the first run with sensors, start with
-the checklist in [First power-up](#first-power-up).
+Status (2026-12-02): firmware compiles for both boards on ESP32 Arduino cores
+3.3.x and 4.0.x. On the Beetle ESP32-C6 the MMA8452Q accelerometer and the
+MH-ET LIVE MAX30102 PPG board (`USE_MAX30102_RAW` on) are wired and streaming
+to the GUI. The MAX30009 BioZ board is wired on SPI through the TXB0104 level
+shifter (see [Pin map](#pin-map-all-devices)); check it with
+[`hw_check.py`](#hardware-check-hw_checkpy) before trusting BioZ data. The
+PC side is now two apps: the **BioZ measurement GUI** (live data) and the
+**BioZ data app GUI** (open and process recordings). For the first run with
+sensors, start with [First power-up](#first-power-up).
 
 ---
 
@@ -55,7 +57,8 @@ the checklist in [First power-up](#first-power-up).
 |---|---|
 | `ESP32_C6_Demo/` | Firmware for the real wearable: **DFRobot Beetle ESP32-C6** |
 | `ESP32_C3/` | Same firmware for bench tests on a **Seeed XIAO ESP32-C3** (only `board_pins.h` differs) |
-| `gui/` | Python GUI (PyQt5 + pyqtgraph), Bluetooth link, simulator, processing |
+| `gui/` | Python GUIs (PyQt5 + pyqtgraph): measurement GUI, data app, hardware check, launchers |
+| `docs/` | `NeckBioZ_math_reference.pdf` (every GUI calculation, typeset) and its `.tex` source |
 | `recordings/` | Default folder for recorded CSV files (created on first recording; not in git, see `.gitignore`) |
 | `.gitignore` | Keeps `recordings/` and Python caches out of the repository |
 | `README.md` | This file. Kept up to date with every change. |
@@ -81,17 +84,27 @@ GUI files (`gui/`):
 
 | File | Purpose |
 |---|---|
-| `run_gui.py` | Start here: `python run_gui.py` (or `--sim` for the simulator) |
-| `main_window.py` | Window, data source switching, timers |
-| `tab_home.py`, `tab_raw.py`, `tab_computed.py`, `tab_compensated.py`, `tab_offline.py` | The five tabs |
+| `Make desktop shortcuts.bat` | Run once: puts **BioZ measurement GUI** and **BioZ data app GUI** shortcuts on the desktop (and removes the old "NeckBioZ GUI" shortcut) |
+| `Open BioZ measurement GUI.bat` / `(console).bat` | Start the measurement GUI; the console version keeps a window open so errors stay visible |
+| `Open BioZ data app GUI.bat` / `(console).bat` | Start the data app, same two versions |
+| `run_gui.py` | Measurement GUI entry point: `python run_gui.py` (or `--sim` for the simulator) |
+| `run_data_app.py` | Data app entry point: `python run_data_app.py [FILE.csv]` |
+| `hw_check.py` | Command-line "is everything connected?" check over USB serial (and optionally Bluetooth) |
+| `main_window.py` | Measurement GUI window: data source switching, timers, log |
+| `topbar.py`, `sidebar.py` | Top bar (connect, status lights, readouts) and left settings sidebar |
+| `tab_home.py`, `tab_raw.py`, `tab_computed.py`, `tab_compensated.py`, `tab_calibration.py` | Measurement GUI tabs |
+| `data_app.py`, `tab_offline.py`, `offline_methods.py` | Data app window, its Offline tab and the numbered offline methods |
 | `datastore.py` | Packet handling, time stamps, gap detection, CSV logging, 1 Hz computed values |
 | `processing.py` | Every signal-processing step, each with its reason and source |
-| `offline_methods.py` | Numbered methods for the Offline tab |
+| `equations.py` | The formula behind every calculated plot (opened from the triangle bar beside each plot) |
+| `make_math_pdf.py` | Rebuilds `docs/NeckBioZ_math_reference.pdf` from `equations.py` |
+| `spo2_cal.py`, `spo2_calibrations.json` | Named SpO2 calibrations (made on the Calibration tab) |
 | `protocol.py` | Packet decoder (and encoder used by the simulator) |
 | `ble_worker.py` | Bluetooth LE client (bleak) in a background thread |
 | `simulator.py` | Fake device that sends the firmware's exact packets |
 | `plots.py` | Shared plotting helpers |
 | `requirements.txt` | Python packages |
+| `CALIBRATION_AND_COMPARISON.md`, `PPG_finger_comparison.csv` | Neck vs fingertip PPG comparison notes and data |
 
 ---
 
@@ -129,8 +142,12 @@ GUI files (`gui/`):
      upload again, then tap RST once it finishes.
 4. **Check it:** Tools > Serial Monitor at **115200** baud, tap RST. The banner
    lists each sensor as OK or NOT FOUND (see [First power-up](#first-power-up)).
-   Close the Serial Monitor afterwards.
-5. **Run the GUI** (one-time install, then start it), in Command Prompt:
+   Close the Serial Monitor afterwards. Or, with the Serial Monitor closed, run
+   `python hw_check.py` in `gui/` for a PASS / FAIL table
+   (see [Hardware check](#hardware-check-hw_checkpy)).
+5. **Run the GUI:** in `gui/`, double-click **Make desktop shortcuts.bat**
+   once, then start **BioZ measurement GUI** from the desktop. The first start
+   installs any missing Python packages. From Command Prompt instead:
    ```
    cd "<repo>\Code\ESP32C6_Max30009_Axcel_PPG\gui"
    python -m pip install -r requirements.txt
@@ -138,10 +155,11 @@ GUI files (`gui/`):
    ```
    Replace `<repo>` with the folder you cloned the repository into. The pip line is only needed
    once per PC.
-6. **Connect:** turn Bluetooth on in Windows (no pairing needed). In the GUI,
-   Source = **Bluetooth (NeckBioZ)**, press **Connect**. The top line shows
-   "Connected to ..." and recording starts automatically to
-   `recordings/recording_<date>_<time>.csv`.
+6. **Connect:** turn Bluetooth on in Windows (no pairing needed). In the top
+   bar, Source = **Bluetooth (NeckBioZ)**, press **Connect**; the status lights
+   turn green for each sensor found. On the Home tab press **Start recording**;
+   **Stop** asks for a name and saves `BioZ_<name>_<start time>.csv`.
+   Open recordings later in **BioZ data app GUI**.
 7. **Safety:** with electrodes on a person, run the laptop on battery (see
    [Safety notes](#safety-notes-read-first)).
 
@@ -157,7 +175,7 @@ Beetle ESP32-C6 (the wearable). Full details and the XIAO C3 pins are in
 | | SDA | GPIO 19 | I2C, shared with the PPG |
 | | SCL | GPIO 20 | I2C, shared with the PPG |
 | | I1, I2, SA0 | not connected | firmware tries addresses 0x1D, then 0x1C |
-| MAX30102 breakout | VCC/VIN | 3V3 (confirm breakout accepts 3.3 V) | |
+| MH-ET LIVE MAX30102 board | VIN | 3V3 | |
 | | GND | GND | |
 | | SDA | GPIO 19 | I2C address 0x57 |
 | | SCL | GPIO 20 | |
@@ -261,20 +279,18 @@ EL1/EL2B/EL3B/EL4 as in `Pics/BioMUX_settings.png` (repository root).
 | SCL | GPIO 20 | D5 (GPIO 7) |
 | SA0 | either; the firmware tries 0x1D then 0x1C | |
 
-### PPG: selected bare MAX30102 breakout (I2C address 0x57)
+### PPG: MH-ET LIVE MAX30102 board (I2C address 0x57)
 
-| MAX30102 breakout pin | Beetle ESP32-C6 connection | Notes |
+| MAX30102 board pin | Beetle ESP32-C6 connection | Notes |
 |---|---|---|
-| VCC / VIN | 3V3 only if the breakout documentation permits 3.3 V input | Confirm the board's regulator/level-shifting before powering |
+| VIN | 3V3 | Check the silkscreen on your board before powering |
 | GND | GND | Common ground |
 | SDA | GPIO 19 | Shared I2C bus, address 0x57 |
 | SCL | GPIO 20 | Shared I2C bus |
 | INT | Not connected | Firmware polls the FIFO |
 
-The supplied ESP32-C6 configuration enables `USE_MAX30102_RAW`. The photo
-provided for this project does not make the board's pin labels or power-input
-circuitry readable, so verify the actual silkscreen/vendor documentation before
-wiring. Do not assume every MAX30102 breakout accepts 3.3 V on its VCC pin.
+The board in use is an MH-ET LIVE MAX30102, and `ESP32_C6_Demo/config.h`
+has `USE_MAX30102_RAW` defined to match (the DFRobot SEN0344 option is off).
 The firmware reads raw red and IR samples at 100 Hz; the GUI calculates
 preliminary HR and SpO2 estimates. Those estimates are uncalibrated, and neck
 placement may produce substantially different results from fingertip use.
@@ -458,18 +474,41 @@ the Home tab). Averaging also lowers noise by about √N.
 
 ## GUI setup
 
-Python 3.10 or newer.
+Python 3.10 or newer. There are two apps, sharing the same code folder and the
+same recordings folder:
+
+| App | Shortcut / launcher | Command | Use it to |
+|---|---|---|---|
+| **BioZ measurement GUI** | `Open BioZ measurement GUI.bat` | `python run_gui.py` (`--sim` for the simulator, `--folder DIR` for recordings) | Connect, change device settings, watch live data, record |
+| **BioZ data app GUI** | `Open BioZ data app GUI.bat` | `python run_data_app.py [FILE.csv]` (`--folder DIR` to list another folder) | Open recordings and run offline processing |
+
+**Shortcuts (Windows):** double-click `gui/Make desktop shortcuts.bat` once.
+It creates both desktop shortcuts and deletes the old "NeckBioZ GUI" shortcut.
+The launchers find Python (the `gui/.venv`, then `../.venv`, then `python` or
+`py` on PATH) and install anything missing from `requirements.txt` on first
+start. If an app does not open, use its `(console)` launcher to see the error;
+windowless runs also write errors to `gui/gui_error.log`.
+
+**Manual install:**
 
 ```
 cd Code/ESP32C6_Max30009_Axcel_PPG/gui
 python -m pip install -r requirements.txt
 python run_gui.py           # or: python run_gui.py --sim
+python run_data_app.py      # data app
 ```
 
 Windows: Bluetooth must be on; no pairing is needed (the GUI scans by name).
 
-Recordings go to `recordings/` (listed in `.gitignore`, so test recordings stay
-out of the repository).
+Recordings go to the folder chosen on the Home tab (default `recordings/`,
+listed in `.gitignore`, so test recordings stay out of the repository). The
+data app lists the same folder, newest first.
+
+**Math reference:** `docs/NeckBioZ_math_reference.pdf` lists every
+calculation the GUI makes (formula, variables, why, and the source function).
+The same formulas open from the thin triangle bar beside each calculated plot.
+After changing `equations.py`, rebuild the PDF with `python make_math_pdf.py`
+(needs a LaTeX install with `pdflatex`).
 
 **Self-test (no hardware):**
 
@@ -481,33 +520,61 @@ Runs the simulator for 120 s, simulates a 5 s Bluetooth drop and 3 lost
 packets, saves a screenshot of every tab to `SOME_FOLDER` and prints a
 `SELFTEST` line. Pass if `gaps >= 2`, `lost = 3` and `sweeps >= 1`.
 
+### Hardware check (`hw_check.py`)
+
+A quick command-line check that every sensor is connected. Close the Arduino
+Serial Monitor and the measurement GUI first (they hold the port and the
+Bluetooth link), then in `gui/`:
+
+```
+python hw_check.py              # serial only
+python hw_check.py --ble        # serial, then one Bluetooth STATUS packet
+python hw_check.py --port COM3  # skip port auto-detect
+python hw_check.py --listen 15  # capture 15 s of boot log (default 10)
+```
+
+It finds the ESP32-C6 USB port (Espressif vendor ID 0x303A), resets the board
+(same as pressing RST; it never writes firmware), captures the boot log, and
+prints a PASS / FAIL table: MMA8452Q found, MAX30102 found (0x57), MAX30009 SPI
+part ID (expect 0x42; 0x00 or 0xFF means MISO stuck, usually the TXB0104 or
+1.8 V rail), MAX30009 init and PLL lock. With `--ble` it also reports the PPG
+LED state and electrode contact (lead-off), which is only tested while BioZ is
+running. Exit code 0 = no FAIL. Needs `pyserial` (in `requirements.txt`).
+
 ### Tabs
 
-- **Home:** source (Bluetooth or Simulator), connect, recording file, marks
-  (type a note, e.g. "lying down", it goes into the CSV), live settings
-  (mode, **buffer time**, **sample rate**, **motion threshold**, Use-mode
-  timing, sweep period, Calibrate, Sweep now), readouts (heart rate, SpO2,
-  breathing rate, sleep position, motion, event count, neck impedance, neck
-  fluid change, ECW index, recording state, sensors, Bluetooth), neck
-  impedance trend and motion with the threshold line.
-  The settings boxes always show the value the **device** is using.
-- **Raw:** accelerometer x/y/z, BioZ I and Q counts, PPG, motion RMS. Grey
-  bands = Bluetooth gaps. Pause to zoom freely.
-- **Computed:** calibrated R and X, breathing rate, sleep position; latest
-  sweep (R and −X vs frequency, Nyquist plot of the last 10 sweeps, table) and
-  the ECW index per sweep.
+**BioZ measurement GUI.** The top bar (connect, status lights for Bluetooth,
+each sensor and electrode contact, readout boxes) and the left sidebar (user
+info, SpO2 calibration choice, mode and device settings, Calibrate / Sweep)
+stay visible on every tab. Settings boxes always show the value the
+**device** is using.
+
+- **Home:** Start / Stop recording (Stop asks for a name), live BioZ
+  resistance R and live heart rate.
+- **Raw:** accelerometer x/y/z, BioZ I and Q counts, raw PPG red and IR,
+  motion RMS. Grey bands = Bluetooth gaps. Pause to zoom freely.
+- **Computed:** calibrated R, X, |Z| and phase, breathing rate, sleep
+  position; latest sweep (R and −X vs frequency, Nyquist plot, table) and the
+  ECW index per sweep.
 - **Compensated** (one plot per sub-tab): 1 respiration before/after motion
   cancellation, 2 neck impedance by sleep position with movement excluded,
   3 HR/SpO2 with readings during movement flagged, 4 fluid index,
   5 apnea events with SpO2.
-- **Offline:** load a CSV, choose a channel and time range, run numbered
-  methods or a pipeline (e.g. `3, 7, 14`); estimated run time per method is
-  measured on your PC. Export the result to CSV.
+- **Calibration:** experimental neck vs fingertip PPG comparison; saves named
+  SpO2 calibrations to `spo2_calibrations.json`, picked in the sidebar.
+
+**BioZ data app GUI.**
+
+- **Offline:** pick a recording from the list (or open any CSV), choose a
+  channel and time range, run numbered methods or a pipeline (e.g.
+  `3, 7, 14`); estimated run time per method is measured on your PC. Export
+  the result to CSV.
 
 ### The CSV
 
-One file per recording: `recordings/recording_YYYYmmdd_HHMMSS.csv`. Recording
-starts automatically on connect (untick "Auto-start" to turn this off). Every
+One file per recording: `BioZ_<name>_<start time>.csv` in the recordings
+folder (`BioZ_recording_<start time>.csv` if no name is given). Recording
+starts with **Start recording** on the Home tab. Every
 row has the same columns; a row fills only the columns that apply.
 
 | Column | Meaning |
@@ -534,7 +601,7 @@ row has the same columns; a row fills only the columns that apply.
 Excel tip: Excel may hide the milliseconds in the `time` column. Select the
 column, Format Cells > Custom, and type `hh:mm:ss.000` to show them.
 Recordings made before v1.0.3 have `unix_time, iso_time, device_ms` instead;
-the Offline tab reads both formats. The Offline tab's exported result also
+the data app's Offline tab reads both formats. The Offline tab's exported result also
 uses `date` and `time` columns.
 
 At 50 Hz the file grows by roughly 100 rows/s (about 50 MB per hour).
@@ -604,7 +671,9 @@ this test.
 
 ## Limitations
 
-- **Not tested on hardware yet.** Firmware compiles; GUI tested with the simulator only.
+- **BioZ not yet validated on hardware.** Accelerometer and PPG stream from
+  the Beetle; the MAX30009 path is wired but its readings have not been
+  checked against a known impedance.
 - **The simulator's physiology is invented** for testing (made-up apneas,
   impedance values and Cole parameters). Do not report simulator numbers as data.
 - **Apnea detection from neck impedance is not validated** against
@@ -628,7 +697,8 @@ this test.
 | Symptom | Check |
 |---|---|
 | Serial Monitor empty | Tools > USB CDC On Boot > Enabled; 115200 baud |
-| `MAX30009 NOT FOUND` / part ID 0x00 or 0xFF | 1.8 V on J1 pin 3; MCU board ribbon unplugged; SDO through TXB0104 with VCCA = 1.8 V, VCCB = 3.3 V, OE high; CSB on J2 pin 8 |
+| `MAX30009 NOT FOUND` / part ID 0x00 or 0xFF | Run `python hw_check.py`. 1.8 V on J1 pin 3; MCU board ribbon unplugged; SDO through TXB0104 with VCCA = 1.8 V, VCCB = 3.3 V, OE tied to 1.8 V; SCK 23, MOSI 22, MISO 21, CS 7 |
+| An app does not open from its shortcut | Use the `(console)` launcher in `gui/` to see the error, or read `gui/gui_error.log` |
 | PLL falls back to internal clock | Y1 powered (1.8 V rail); R11 fitted; otherwise it still works with ~±2 % frequency error (internal oscillator) |
 | `ELECTRODE OFF?` | Drive electrodes (EL1, EL4) contact; jumper settings |
 | GUI can't find device | Bluetooth on; only one GUI connected at a time; device advertising (LED off = waiting) |
@@ -692,3 +762,13 @@ this test.
   single pin map table for every device.
 - **2026-11-29 v1.0.6:** Docs: neutral wording (XIAO ESP32-C3 described as a
   bench-test build; generic `<repo>` path in the Quick start).
+- **2026-12-02 v1.1.0:** GUI split into two apps: **BioZ measurement GUI**
+  (`run_gui.py`; tabs Home, Raw, Computed, Compensated, Calibration; top bar
+  and settings sidebar) and **BioZ data app GUI** (`run_data_app.py`; Offline
+  tab). `Make desktop shortcuts.bat` creates both shortcuts. The old Math tab
+  became per-plot formula windows and `docs/NeckBioZ_math_reference.pdf`.
+  Added `hw_check.py`. Recording is started from the Home tab and named on
+  Stop. Hardware: MH-ET LIVE MAX30102 PPG (`USE_MAX30102_RAW`); BioZ on SPI
+  (SCK 23, MOSI 22, MISO 21 through the TXB0104 with VCCA 1.8 V, VCCB 3.3 V,
+  OE tied to 1.8 V; CS 7). Removed the old launcher aliases
+  (`Make desktop shortcut.bat`, `Open NeckBioZ GUI*.bat`). README updated to match.
