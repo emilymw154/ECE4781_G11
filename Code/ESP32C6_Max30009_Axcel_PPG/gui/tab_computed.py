@@ -1,8 +1,9 @@
 """
 tab_computed.py - Computed tab: calibrated impedance and the derived signals.
 
-Left: calibrated resistance R and reactance X at the streaming frequency
-(Ohm, after the datasheet calibration), breathing rate and sleep position.
+Left: calibrated resistance R, reactance X, and impedance magnitude |Z| with
+phase at the streaming frequency (Ohm, after the datasheet calibration),
+breathing rate and sleep position.
 Right: the latest multi-frequency sweep (bioimpedance spectroscopy, BIS:
 measuring impedance at several frequencies to separate fluid inside and
 outside cells), shown as R and -X versus frequency and as a Nyquist plot
@@ -15,10 +16,10 @@ import time
 
 import numpy as np
 import pyqtgraph as pg
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from equations import beside
-from plots import C, POSTURE_COLORS, PauseHistory, curve, in_window, make_plot, pause_box, set_curve, window_combo
+from plots import C, POSTURE_COLORS, PauseHistory, curve, in_window, make_plot, pause_box, set_curve, window_combo, with_gaps
 
 POSTURE_Y = {"Inverted": 5, "Upright": 4, "Supine": 3, "Prone": 2, "Right side": 1, "Left side": 0, "Unknown": -1}
 
@@ -36,6 +37,7 @@ class ComputedTab(QtWidgets.QWidget):
         self.hist = PauseHistory(self.pause, self.win)
         top.addWidget(self.pause)
         self.cal_lbl = QtWidgets.QLabel("")
+        self.cal_lbl.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         top.addWidget(self.cal_lbl, 1)
         v.addLayout(top)
 
@@ -47,6 +49,20 @@ class ComputedTab(QtWidgets.QWidget):
         self.c_r = curve(self.p_r, C["r"], "R")
         self.p_x = make_plot("Reactance X (calibrated)", "X", "Ohm")
         self.c_x = curve(self.p_x, C["xr"], "X")
+        self.p_z = make_plot("Impedance magnitude |Z| and phase (calibrated)", "|Z|", "Ohm")
+        self.c_z = curve(self.p_z, C["mag"], "|Z|")
+        # phase on its own right-hand axis (degrees)
+        self.p_z.showAxis("right")
+        self.p_z.getAxis("right").setLabel("phase (deg)")
+        self._ph_vb = pg.ViewBox()
+        self.p_z.scene().addItem(self._ph_vb)
+        self.p_z.getAxis("right").linkToView(self._ph_vb)
+        self._ph_vb.setXLink(self.p_z.getPlotItem())
+        self.c_ph = pg.PlotCurveItem(pen=pg.mkPen(C["ph"], width=1.0, style=QtCore.Qt.DashLine), connect="finite")
+        self._ph_vb.addItem(self.c_ph)
+        self.p_z.getPlotItem().legend.addItem(self.c_ph, "phase (right axis)")
+        self.p_z.getPlotItem().vb.sigResized.connect(
+            lambda *_: self._ph_vb.setGeometry(self.p_z.getPlotItem().vb.sceneBoundingRect()))
         self.p_br = make_plot("Breathing rate", "breaths/min")
         self.c_br = curve(self.p_br, C["resp"], "rate", symbol="o")
         self.p_po = make_plot("Sleep position", "")
@@ -56,9 +72,10 @@ class ComputedTab(QtWidgets.QWidget):
         ax = self.p_po.getAxis("left")
         ax.setTicks([[(y, k) for k, y in POSTURE_Y.items() if y >= 0]])
         self.p_po.setYRange(-0.5, 5.5)
-        for p in (self.p_x, self.p_br, self.p_po):
+        for p in (self.p_x, self.p_z, self.p_br, self.p_po):
             p.setXLink(self.p_r)
-        for p, key in ((self.p_r, "computed_r"), (self.p_x, "computed_x"), (self.p_br, "computed_br"),
+        for p, key in ((self.p_r, "computed_r"), (self.p_x, "computed_x"), (self.p_z, "computed_z"),
+                       (self.p_br, "computed_br"),
                        (self.p_po, "computed_posture")):
             lv.addWidget(beside(p, key))
         split.addWidget(left)
@@ -124,9 +141,12 @@ class ComputedTab(QtWidgets.QWidget):
         redraw, since, follow = self.hist.span(now)
         if not redraw:
             return
-        tb, rr, xx = st.bioz.cols("t", "r", "x", since=since)
+        tb, rr, xx, mag, ph = st.bioz.cols("t", "r", "x", "mag", "ph", since=since)
         set_curve(self.c_r, tb, rr)
         set_curve(self.c_x, tb, xx)
+        set_curve(self.c_z, tb, mag)
+        t2, ph2 = with_gaps(tb, ph)
+        self.c_ph.setData(t2, ph2, connect="finite")
         bt = np.array(st.br_t, float)
         m = in_window(bt, since)
         set_curve(self.c_br, bt[m], np.array(st.br_val, float)[m], max_gap_s=5)

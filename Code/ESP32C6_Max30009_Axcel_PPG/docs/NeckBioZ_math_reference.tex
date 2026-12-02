@@ -1,0 +1,344 @@
+\documentclass[10.5pt,a4paper]{article}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.4ex}{0.6ex}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.45ex}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\begin{document}
+{\LARGE\bfseries NeckBioZ GUI: calculation reference}\\[0.4ex]
+{\large Every calculation the GUI plots, as the code computes it}\\[0.3ex]
+{\small\color{gray} Generated from \texttt{equations.py} on 2026-12-02. This replaces
+the old Math tab; the same formulas open from the triangle bar beside each plot.}
+\vspace{1ex}
+
+\textbf{Limitations.} SpO\textsubscript{2}, breathing-event and fluid-volume values are research estimates from
+an unvalidated neck sensor and are not clinically validated. The SpO\textsubscript{2} calibration fits only the
+intercept (constant offset); the slope stays at the textbook value.
+
+\tableofcontents
+\vspace{1ex}
+
+\section{BioZ: ADC counts to Ohm}
+\begin{gather*}
+Z_{raw}=\frac{N\,V_{ref}}{2^{19}\,G\,\frac{2}{\pi}\,I_{pk}}
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$N$ & ADC count from the MAX30009 (I or Q channel) & 20-bit signed\\
+$V_{ref}$ & ADC reference voltage & 1.0 V\\
+$2^{19}$ & positive full scale of the 20-bit ADC & 524 288\\
+$G$ & BioZ amplifier gain & V/V, sent by the device\\
+$I_{pk}$ & peak drive current & A, sent by the device\\
+$2/\pi$ & square-wave demodulation of a sine averages to 2/pi of its peak & 0.637\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Converts each raw 20-bit reading from the bioimpedance chip into Ohms of impedance.
+
+\textbf{Why.} Turns the chip's raw digital reading into Ohms (MAX30009 datasheet p. 38).
+
+{\small\color{gray} Code: \texttt{processing.py: counts\_to\_ohm}\quad Used in: Computed R, X, sweep; Compensated; Home trend\quad Formula window on: Computed: resistance R; Computed: |Z| and phase; Computed: latest sweep; Home: live BioZ}
+
+\section{BioZ: calibration to R and X}
+\begin{gather*}
+I'=\frac{I-I_{off}}{I_{coef}},\quad Q'=\frac{Q-Q_{off}}{Q_{coef}}\\[0.6ex]R=I'\cos\phi_I-Q'\sin\phi_Q\\[0.6ex]X=I'\sin\phi_I+Q'\cos\phi_Q
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$I,\ Q$ & in-phase and 90-degree (quadrature) parts, in Ohm & from Z\_raw\\
+$I_{off},\ Q_{off}$ & offset measured with the on-chip reference & Ohm\\
+$I_{coef},\ Q_{coef}$ & gain correction from the reference resistor & unitless\\
+$\phi_I,\ \phi_Q$ & phase error of each channel & degrees\\
+$R$ & resistance: resists current (fluid, tissue) & Ohm\\
+$X$ & reactance: from capacitance (cell membranes) & Ohm\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Corrects the in-phase and quadrature readings with the chip's own calibration and turns them into resistance R and reactance X.
+
+\textbf{Why.} Removes the analog front end's gain, offset and phase errors, per frequency (datasheet pp. 46-47). Without calibration R = I and X = Q.
+
+{\small\color{gray} Code: \texttt{processing.py: apply\_calibration}\quad Used in: Computed R, X, sweep, Nyquist\quad Formula window on: Computed: resistance R; Computed: reactance X; Computed: |Z| and phase; Computed: latest sweep; Home: live BioZ}
+
+\section{Impedance magnitude and phase}
+\begin{gather*}
+|Z|=\sqrt{R^2+X^2}\\[0.6ex]\theta=\mathrm{atan2}(X,\,R)
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$|Z|$ & size of the impedance & Ohm\\
+$\theta$ & phase angle; more negative = more capacitive (more cells) & degrees\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Combines R and X into one size (|Z|) and one angle (phase) for the impedance.
+
+\textbf{Why.} Standard polar form of R and X; |Z| at 50 kHz is the Home tile.
+
+{\small\color{gray} Code: \texttt{processing.py: apply\_calibration}\quad Used in: Sweep table, Nyquist, Home |Z|\quad Formula window on: Computed: |Z| and phase; Computed: Nyquist plot}
+
+\section{Even time grid}
+\begin{gather*}
+f_s=\frac{1}{\mathrm{median}(\Delta t)},\quad t_k=t_0+\frac{k}{f_s}\\[0.6ex]x(t_k)=\mathrm{lin.\ interp.};\ \ \Delta t>1\,s\ \Rightarrow\ \mathrm{NaN}
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$f_s$ & sample rate of the grid & Hz\\
+$\Delta t$ & time between received samples & s\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Puts the unevenly timed Bluetooth samples onto an evenly spaced time grid, leaving real gaps empty.
+
+\textbf{Why.} Digital filters need evenly spaced samples; Bluetooth batches are slightly uneven. Real gaps are left empty, not invented.
+
+{\small\color{gray} Code: \texttt{processing.py: uniform\_resample}\quad Used in: Breathing rate, Compensated 1 and 5\quad Formula window on: Compensated 1: respiration}
+
+\section{Breathing band-pass}
+\begin{gather*}
+r(t)=\mathrm{BP}_{0.1-0.7\,Hz}\{R(t)\}\\[0.6ex]\mathrm{Butterworth},\ n=2,\ \mathrm{forward+backward}
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$R(t)$ & resistance at the primary frequency (50 kHz) & Ohm\\
+$0.1-0.7\,Hz$ & pass band = 6 to 42 breaths/min & Hz\\
+$n$ & filter order & 2\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Keeps only the part of the neck resistance that changes at breathing speed (6 to 42 breaths per minute).
+
+\textbf{Why.} Keeps breathing; removes the slow baseline and fluid drift (below 0.1 Hz) and the heartbeat (about 1 Hz and up). Forward+backward filtering adds no time delay.
+
+{\small\color{gray} Code: \texttt{processing.py: respiration\_signal, butter\_filter}\quad Used in: Breathing rate, Compensated 1 and 5\quad Formula window on: Computed: breathing rate; Compensated 1: respiration}
+
+\section{Breathing rate (Welch spectrum)}
+\begin{gather*}
+P(f)=\frac{1}{K}\sum_{k=1}^{K}|\mathrm{FFT}\{w\,x_k\}|^2\\[0.6ex]f^*=\arg\max_{0.1\leq f\leq 0.7}P(f),\quad \mathrm{rate}=60\,f^*\\[0.6ex]Q=\frac{P(f^*)}{\overline{P}_{band}}\geq 3
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$x_k$ & k-th 20 s segment of the last 30 s (50 \% overlap) & \\
+$w$ & Hann window (tapers segment edges) & \\
+$K$ & number of segments averaged & \\
+$f^*$ & strongest frequency in the band & Hz\\
+$Q$ & peak quality; below 3 = no clear rhythm, rate not shown & 3\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Finds the strongest repeating rhythm in the breathing signal and reports it as breaths per minute.
+
+\textbf{Why.} Averaging overlapping spectra (Welch 1967) gives a steady peak from a noisy signal. BioZ is used first; the accelerometer only if BioZ has no clear rhythm.
+
+{\small\color{gray} Code: \texttt{processing.py: dominant\_rate\_bpm; datastore.py: compute}\quad Used in: Computed breathing rate, Home tile\quad Formula window on: Computed: breathing rate}
+
+\section{Breathing from the accelerometer (fallback)}
+\begin{gather*}
+\mathbf{a}_{bp}=\mathrm{BP}_{0.1-0.7\,Hz}\{a_x,a_y,a_z\}\\[0.6ex]r(t)=\mathbf{v}_1^{T}\,\mathbf{a}_{bp}(t)
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$\mathbf{v}_1$ & first principal component (direction of largest variation) & \\
+$\mathbf{a}_{bp}$ & band-passed x, y, z acceleration & mg\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Gets a breathing signal from the small tilting motion of the neck when the impedance signal has no clear rhythm.
+
+\textbf{Why.} Each breath tilts the neck slightly. PCA makes the result independent of how the board is rotated. Only used while not moving.
+
+{\small\color{gray} Code: \texttt{processing.py: accel\_respiration}\quad Used in: Breathing rate when BioZ is off\quad Formula window on: Computed: breathing rate}
+
+\section{Sleep position from gravity}
+\begin{gather*}
+\hat{\mathbf{g}}=\frac{\bar{\mathbf{g}}}{\|\bar{\mathbf{g}}\|},\quad u=-\hat{g}_x,\quad \mathrm{tilt}=\arccos(u)\\[0.6ex]\mathrm{tilt}<45^\circ\Rightarrow\mathrm{Upright};\ \ u<-0.7\Rightarrow\mathrm{Inverted}\\[0.6ex]f=\hat{g}_z,\ \ell=\hat{g}_y:\ |f|\geq|\ell|\Rightarrow\mathrm{Supine}(f>0)/\mathrm{Prone}\\[0.6ex]\mathrm{else}\ \mathrm{Right\ side}(\ell>0)/\mathrm{Left\ side}
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$\bar{\mathbf{g}}$ & mean acceleration over the last 2 s (= gravity when still) & mg\\
+$-x$ & axis toward the head (board mounting) & \\
+$+z$ & axis out of the front of the neck & \\
+$+y$ & axis toward the wearer's left & \\
+$\mathrm{tilt}$ & angle of the body from vertical & degrees\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Uses the direction of gravity seen by the accelerometer to label the sleep position.
+
+\textbf{Why.} At rest the accelerometer reads +1 g on whichever axis points up, so the axis closest to vertical gives the position. Supine matters: apnea is often worse on the back.
+
+{\small\color{gray} Code: \texttt{processing.py: posture\_from\_gravity}\quad Used in: Computed sleep position, Home tile\quad Formula window on: Computed: sleep position; Compensated 2: impedance by position}
+
+\section{Motion RMS (firmware and GUI)}
+\begin{gather*}
+\alpha=1-e^{-\Delta t/\tau}\\[0.6ex]\mathbf{g}_k=\mathbf{g}_{k-1}+\alpha_g(\mathbf{a}_k-\mathbf{g}_{k-1})\\[0.6ex]m_k=m_{k-1}+\alpha_r\left(\|\mathbf{a}_k-\mathbf{g}_k\|^2-m_{k-1}\right)\\[0.6ex]\mathrm{RMS}=\sqrt{m_k},\quad \mathrm{moving}\Leftrightarrow\mathrm{RMS}>T
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$\tau_g$ & gravity-tracking time constant & 2 s\\
+$\tau_r$ & RMS averaging time constant & 1 s\\
+$\mathbf{a}_k$ & acceleration sample & mg\\
+$T$ & motion threshold set on the Home tab & mg (default 25)\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Removes gravity from the acceleration and averages what is left into one movement number (RMS) that is compared to the threshold.
+
+\textbf{Why.} Subtracting slow gravity leaves movement; its smoothed power is the RMS. Computed on the device (motion.h); the GUI uses the same maths.
+
+{\small\color{gray} Code: \texttt{firmware motion.h; processing.py: motion\_rms}\quad Used in: Raw motion, Home motion, motion gating\quad Formula window on: Raw: motion RMS}
+
+\section{Impedance trend (10 s medians, movement excluded)}
+\begin{gather*}
+\tilde{R}=\mathrm{median}\{R_i:\ \mathrm{still}_i\}\ \ \mathrm{every}\ 10\,s
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$R_i$ & resistance samples in the last 10 s & Ohm\\
+$\mathrm{still}_i$ & device motion flag off (if under 6 still samples, all are used) & \\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Takes the median resistance of each 10 s block, leaving out samples recorded while moving.
+
+\textbf{Why.} A median ignores spikes, and leaving out movement removes electrode-shift artifacts, so slow fluid changes are visible.
+
+{\small\color{gray} Code: \texttt{datastore.py: compute}\quad Used in: Home trend, Compensated 2\quad Formula window on: Compensated 2: impedance by position}
+
+\section{Neck fluid volume, extracellular (Gavrilovic et al. 2015)}
+\begin{gather*}
+\mathrm{NFV}=\left(\frac{\rho^2 L^5 C^2}{4\pi R^2}\right)^{1/3}\\[0.6ex]\Delta\mathrm{NFV}\,\%=\left[\left(\frac{R_{base}}{R_{now}}\right)^{2/3}-1\right]\times 100
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$R$ & neck resistance at 50 kHz (10 s still median); mostly extracellular fluid & Ohm\\
+$\rho$ & extracellular-fluid resistivity used by the paper & 47 Ohm cm\\
+$L$ & neck length: distance between the two voltage electrodes (Home tab) & cm\\
+$C$ & neck circumference above the cricothyroid cartilage (Home tab) & cm\\
+$\mathrm{NFV}$ & neck fluid volume; cm\textasciicircum{}3 = mL & mL\\
+$R_{base}$ & median of the first six 10 s trend points (first minute) & Ohm\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Estimates the neck's extracellular fluid volume in mL from resistance and neck size, and its \% change since the first minute.
+
+\textbf{Why.} Eq. 1 of Gavrilovic, Popovic \& Yadollahi (EMBC 2015): a model using both neck length and circumference, because the neck is too short for the long-cylinder model. At 50 kHz the current mainly measures extracellular water. With L and C fixed, NFV is proportional to R\textasciicircum{}(-2/3), so the \% change needs no neck size.
+
+{\small\color{gray} Code: \texttt{processing.py: nfv\_ml, nfv\_change\_pct}\quad Used in: Home NFV tile, Compensated 4, CSV nfv\_ml\quad Formula window on: Compensated 4: neck fluid volume}
+
+\section{ECW index (extracellular water share)}
+\begin{gather*}
+\mathrm{ECW}=\frac{R_{high}}{R_{low}}=\frac{R_{200\,kHz}}{R_{5\,kHz}}
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$R_{low}$ & 5 kHz: current flows only outside cells, about R\_E & Ohm\\
+$R_{high}$ & 200 kHz: current also crosses cells, about R\_E parallel R\_I & Ohm\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Divides the high-frequency resistance by the low-frequency resistance from each sweep as an index of extracellular water.
+
+\textbf{Why.} Cole model: ECW/(ECW+ICW) = R\_high/R\_low. Rising = fluid shifting outside cells. An index for change, not an absolute ratio.
+
+{\small\color{gray} Code: \texttt{processing.py: ecw\_fraction\_index}\quad Used in: Computed ECW, Compensated 4, Home tile\quad Formula window on: Computed: ECW index; Compensated 4: ECW index}
+
+\section{Heart rate from raw PPG}
+\begin{gather*}
+\mathrm{IR}_{AC}=\mathrm{BP}_{0.7-3.5\,Hz}\{\mathrm{IR}\}\\[0.6ex]\mathrm{HR}=60\,f^*,\quad f^*=\arg\max P_{Welch}(f),\ \ Q>2
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$\mathrm{IR}$ & infrared light counts, last 10 s at 100 Hz & ADC counts\\
+$0.7-3.5\,Hz$ & 42 to 210 beats/min & Hz\\
+$Q$ & peak quality; HR hidden if 2 or below & 2\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Filters the infrared light signal to the heartbeat band and reports the strongest rhythm as beats per minute.
+
+\textbf{Why.} The pulse is the strongest rhythm in the infrared light after removing drift and noise.
+
+{\small\color{gray} Code: \texttt{processing.py: ppg\_hr\_spo2}\quad Used in: Raw PPG estimates, Compensated 3, Calibration\quad Formula window on: Home: live heart rate; Raw: PPG-derived estimates; Compensated 3: heart rate; Calibration: raw PPG}
+
+\section{SpO2 from raw PPG (ratio of ratios), calibrated or not}
+\begin{gather*}
+R=\frac{\sigma(\mathrm{red}_{AC})/\mu(\mathrm{red})}{\sigma(\mathrm{IR}_{AC})/\mu(\mathrm{IR})}\\[0.6ex]\mathrm{SpO_2}=\mathrm{clip}(A-B\,R,\ 0,\ 100)\\[0.6ex]\mathrm{new\ calibration:}\ B=25,\ A=\mathrm{median}_i\left(\mathrm{SpO_2^{finger}}_i+25R_i\right)
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$\sigma(\cdot_{AC})$ & size of the pulsing part (std after 0.7-3.5 Hz band-pass) & counts\\
+$\mu(\cdot)$ & steady part (mean light level) & counts\\
+$A,\ B$ & line chosen in the Home SpO2 dropdown; uncalibrated = 110, 25 & \\
+$n$ & paired finger-oximeter readings used (1 is enough) & \\
+$\mathrm{RMSE}$ & fit error vs finger oximeter, shown under the dropdown & \%\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Compares how much the red and infrared light pulse (ratio R) and turns R into an SpO2 estimate with the selected calibration line.
+
+\textbf{Why.} Oxygenated blood absorbs red and infrared differently, so the pulse ratio tracks SpO2 (Webster 1997). A calibration keeps the slope 25 and fits A to finger readings, removing this placement's constant bias; the slope stays uncalibrated. It reads 100 whenever R $<$ (A-100)/25, so recalibrate after moving the sensor. The Calibration tab always shows raw.
+
+{\small\color{gray} Code: \texttt{processing.py: ppg\_hr\_spo2, spo2\_offset\_calibration; spo2\_cal.py; tab\_calibration.py}\quad Used in: Home tile, Raw PPG estimates, Compensated 3/5, events\quad Formula window on: Raw: PPG-derived estimates; Compensated 3: SpO2; Calibration: raw PPG}
+
+\section{Motion-artifact cancellation (NLMS)}
+\begin{gather*}
+\hat{y}_k=\mathbf{w}^{T}\mathbf{u}_k,\quad e_k=y_k-\hat{y}_k\\[0.6ex]\mathbf{w}\leftarrow\mathbf{w}+\mu\,\frac{e_k\,\mathbf{u}_k}{\mathbf{u}_k^{T}\mathbf{u}_k+\epsilon}
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$y_k$ & breathing signal r(t) before cancellation & Ohm\\
+$\mathbf{u}_k$ & last 8 samples of each accel axis (z-scored, 0.05-5 Hz) & 24 values\\
+$\mathbf{w}$ & learned weights: how much motion leaks into the impedance & \\
+$\mu$ & adaptation speed & 0.05\\
+$\epsilon$ & avoids divide-by-zero & 1e-6\\
+$e_k$ & plotted result: impedance not explained by motion & Ohm\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Learns how much of the accelerometer signal leaks into the breathing signal and subtracts it.
+
+\textbf{Why.} Movement shows up in both the accelerometer and the impedance; the filter learns and subtracts that shared part (Widrow \& Hoff 1960). May also remove a little true breathing.
+
+{\small\color{gray} Code: \texttt{processing.py: nlms\_cancel}\quad Used in: Compensated 1\quad Formula window on: Compensated 1: respiration}
+
+\section{Breath amplitude envelope}
+\begin{gather*}
+A(t)=\sqrt{2\cdot\frac{1}{N}\sum_{i\in\mathrm{win}}r_i^2},\quad N=6\,s\cdot f_s
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$r_i$ & band-passed breathing signal & Ohm\\
+$\sqrt{2}\,\mathrm{RMS}$ & equals the peak of a sine wave & \\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Follows the depth (amplitude) of breathing over a 6 s sliding window.
+
+\textbf{Why.} Tracks how deep each breath is, ignoring the in/out shape.
+
+{\small\color{gray} Code: \texttt{processing.py: breathing\_envelope}\quad Used in: Compensated 5\quad Formula window on: Compensated 5: breathing events}
+
+\section{Apnea / hypopnea candidates}
+\begin{gather*}
+\rho(t)=\frac{A(t)}{\mathrm{median}_{120\,s}(A)}\\[0.6ex]\mathrm{Apnea}:\ \rho<0.1\ \mathrm{for}\geq 10\,s\\[0.6ex]\mathrm{Hypopnea}:\ \rho<0.7\ \mathrm{for}\geq 10\,s\ \wedge\ \Delta\mathrm{SpO_2}\geq 3\%\\[0.6ex]\Delta\mathrm{SpO_2}=\max(\mathrm{SpO_2^{pre\,120\,s}})-\min(\mathrm{SpO_2^{event+30\,s}})
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$\rho$ & breath amplitude relative to the last 2 min & \\
+$0.1,\ 0.7$ & 90 \% and 30 \% amplitude drop (AASM) & \\
+$\mathrm{hypopnea?}$ & amplitude rule met but no SpO2 to confirm & \\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Flags stretches of 10 s or more where breathing depth drops sharply compared with the last 2 minutes.
+
+\textbf{Why.} Rules adapted from the AASM manual (Berry et al. 2012) for airflow; neck impedance is an unvalidated proxy, so this is screening only.
+
+{\small\color{gray} Code: \texttt{processing.py: detect\_breathing\_events}\quad Used in: Compensated 5, Home events tile\quad Formula window on: Compensated 5: breathing events}
+
+\section{Oxygen desaturation}
+\begin{gather*}
+\mathrm{SpO_2}(t)\leq\max_{120\,s}\mathrm{SpO_2}-3\ \ \mathrm{for}\geq 10\,s
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$\max_{120\,s}$ & highest SpO2 in the previous 2 minutes (baseline) & \%\\
+$3$ & AASM 3 \% criterion & \%\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Flags stretches of 10 s or more where SpO2 is 3 \% or more below its recent highest value.
+
+\textbf{Why.} A 3 \% drop from recent baseline marks a desaturation. A running maximum is a strict baseline, so it flags drops readily.
+
+{\small\color{gray} Code: \texttt{processing.py: detect\_desaturations}\quad Used in: Compensated 5\quad Formula window on: Compensated 5: desaturations}
+
+\section{Motion gating (grey points / yellow bands)}
+\begin{gather*}
+\mathrm{moving}(t)=\exists\,t':\ |t-t'|\leq 3\,s\ \wedge\ \mathrm{RMS}(t')>T
+\end{gather*}
+\begin{tabularx}{\linewidth}{@{}l Y >{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule \textbf{Symbol} & \textbf{Meaning} & \textbf{Value / units}\\ \midrule
+$T$ & motion threshold from the Home tab & mg\\
+\bottomrule\end{tabularx}\par\smallskip
+\textbf{What it does.} Marks every reading taken within 3 s of movement above the threshold.
+
+\textbf{Why.} Readings taken while moving are unreliable, so they are greyed out or shaded.
+
+{\small\color{gray} Code: \texttt{tab\_compensated.py: \_moving\_at}\quad Used in: Compensated 1, 3\quad Formula window on: Compensated 1: respiration; Compensated 3: heart rate}
+
+\end{document}

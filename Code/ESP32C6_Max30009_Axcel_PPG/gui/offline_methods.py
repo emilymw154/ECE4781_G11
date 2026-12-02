@@ -80,7 +80,9 @@ class Recording:
 
     def __init__(self, path: str):
         self.path = path
-        df = pd.read_csv(path, low_memory=False, dtype={"date": str, "time": str})
+        from datastore import read_metadata
+        self.meta, skip = read_metadata(path)      # "# key: value" lines at the top (newer recordings)
+        df = pd.read_csv(path, low_memory=False, dtype={"date": str, "time": str}, skiprows=skip)
         if "unix_time" in df:           # recordings made before v1.0.3
             df["unix_time"] = pd.to_numeric(df["unix_time"], errors="coerce")
         else:

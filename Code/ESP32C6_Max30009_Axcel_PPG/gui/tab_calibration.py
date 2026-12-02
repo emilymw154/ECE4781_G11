@@ -60,7 +60,7 @@ class CalibrationTab(QtWidgets.QWidget):
         self.fit = QtWidgets.QPushButton("Make SpO₂ calibration"); self.fit.clicked.connect(self.fit_model)
         self.fit.setToolTip("Uses every paired reading in the table (one is enough). Keeps the slope 25 and "
                             "sets the intercept A so the neck SpO₂ matches the finger oximeter on average. "
-                            "The new calibration is added to the SpO₂ dropdown on the Home tab and selected.")
+                            "The new calibration is added to the SpO₂ dropdown in the left sidebar and selected.")
         for b in (self.save, self.load, self.export, self.fit):
             actions.addWidget(b)
         actions.addStretch(1)
@@ -84,7 +84,7 @@ class CalibrationTab(QtWidgets.QWidget):
         root.addWidget(self.summary)
         self.model_label = QtWidgets.QLabel(
             "This tab always shows the raw (uncalibrated) SpO₂. Save one or more paired readings, then press "
-            "Make SpO₂ calibration; the result is added to the SpO₂ dropdown on the Home tab."
+            "Make SpO₂ calibration; the result is added to the SpO₂ dropdown in the left sidebar."
         )
         self.model_label.setWordWrap(True)
         root.addWidget(self.model_label)
@@ -157,7 +157,7 @@ class CalibrationTab(QtWidgets.QWidget):
             return
         try:
             with open(path, newline='', encoding='utf-8-sig') as f:
-                records = list(csv.DictReader(f))
+                records = list(csv.DictReader(line for line in f if not line.startswith('#')))
             ppg = []
             refs = []
             for row in records:
@@ -261,10 +261,10 @@ class CalibrationTab(QtWidgets.QWidget):
                                spo2_range=f"{S.min():g}-{S.max():g} %", r_range=f"{R.min():.2f}-{R.max():.2f}",
                                created=f"{datetime.now():%Y-%m-%d %H:%M}", note="Fixed slope 25, fitted intercept.")
         self.show_model(a)
-        self.app.home.add_calibration(cal)
+        self.app.sidebar.add_calibration(cal)
         self.model_label.setText(
             f"Added '{cal.name}': SpO₂ = {a:.2f} − 25 × R (n={len(valid)}, fit error {rmse:.1f} %). It is now "
-            "selected in the Home tab's SpO₂ dropdown and used on every tab except this one. The slope is not "
+            "selected in the sidebar's SpO₂ dropdown and used on every tab except this one. The slope is not "
             "calibrated; this corrects the constant offset near the measured SpO₂. "
             f"It reads 100 % whenever R < {(a - 100) / P.SPO2_B:.2f}, so it only holds while the sensor stays "
             "where it was during these readings; recalibrate after moving it.")

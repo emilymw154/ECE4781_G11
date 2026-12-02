@@ -2,14 +2,16 @@
 equations.py - the maths behind every calculated plot, in one place.
 
 EQ holds one entry per calculation, written the way the code computes it
-(file and function named in "src"). The same entries feed:
-  * EqPanel  - the small scrollable column of formulas beside each plot
-  * MathTab  - the "Math" tab: every calculation with its variables,
-               constants and a one-line reason
+(file and function named in "src"). Every calculated plot has a thin bar
+along its right side with a small triangle; clicking it opens a window
+(EqWindow) with that plot's formulas typeset, their variables, what each
+calculation does and why. make_math_pdf.py prints the same entries as a
+reference PDF.
 
 Formulas are written in LaTeX and drawn with matplotlib's built-in "mathtext"
-renderer (no LaTeX installation needed). If matplotlib is missing, the raw
-LaTeX text is shown instead so the GUI still runs.
+renderer (no LaTeX installation needed; matplotlib is in requirements.txt and
+the launchers install it if it is missing). Without matplotlib the window
+says so instead of showing LaTeX source.
 
 If you change a calculation in processing.py / datastore.py, update its entry
 here so the GUI keeps showing what is really used.
@@ -32,6 +34,7 @@ except Exception:          # matplotlib not installed: fall back to plain text
 #   title  short name
 #   eqs    list of LaTeX strings (mathtext subset: no \operatorname, \tfrac)
 #   vars   list of (LaTeX symbol, meaning, value/units)
+#   does   what the calculation does, in plain words (shown as "What it does")
 #   why    one or two short sentences
 #   src    where the code lives
 #   used   which plots use it
@@ -46,6 +49,7 @@ EQ: dict[str, dict] = {
               (r"G", "BioZ amplifier gain", "V/V, sent by the device"),
               (r"I_{pk}", "peak drive current", "A, sent by the device"),
               (r"2/\pi", "square-wave demodulation of a sine averages to 2/pi of its peak", "0.637")],
+        does='Converts each raw 20-bit reading from the bioimpedance chip into Ohms of impedance.',
         why="Turns the chip's raw digital reading into Ohms (MAX30009 datasheet p. 38).",
         src="processing.py: counts_to_ohm", used="Computed R, X, sweep; Compensated; Home trend"),
     "calibration": dict(
@@ -59,6 +63,7 @@ EQ: dict[str, dict] = {
               (r"\phi_I,\ \phi_Q", "phase error of each channel", "degrees"),
               (r"R", "resistance: resists current (fluid, tissue)", "Ohm"),
               (r"X", "reactance: from capacitance (cell membranes)", "Ohm")],
+        does="Corrects the in-phase and quadrature readings with the chip's own calibration and turns them into resistance R and reactance X.",
         why="Removes the analog front end's gain, offset and phase errors, per frequency "
             "(datasheet pp. 46-47). Without calibration R = I and X = Q.",
         src="processing.py: apply_calibration", used="Computed R, X, sweep, Nyquist"),
@@ -67,6 +72,7 @@ EQ: dict[str, dict] = {
         eqs=[r"|Z|=\sqrt{R^2+X^2}", r"\theta=\mathrm{atan2}(X,\,R)"],
         vars=[(r"|Z|", "size of the impedance", "Ohm"),
               (r"\theta", "phase angle; more negative = more capacitive (more cells)", "degrees")],
+        does='Combines R and X into one size (|Z|) and one angle (phase) for the impedance.',
         why="Standard polar form of R and X; |Z| at 50 kHz is the Home tile.",
         src="processing.py: apply_calibration", used="Sweep table, Nyquist, Home |Z|"),
     "resample": dict(
@@ -75,6 +81,7 @@ EQ: dict[str, dict] = {
              r"x(t_k)=\mathrm{lin.\ interp.};\ \ \Delta t>1\,s\ \Rightarrow\ \mathrm{NaN}"],
         vars=[(r"f_s", "sample rate of the grid", "Hz"),
               (r"\Delta t", "time between received samples", "s")],
+        does='Puts the unevenly timed Bluetooth samples onto an evenly spaced time grid, leaving real gaps empty.',
         why="Digital filters need evenly spaced samples; Bluetooth batches are slightly uneven. "
             "Real gaps are left empty, not invented.",
         src="processing.py: uniform_resample", used="Breathing rate, Compensated 1 and 5"),
@@ -85,6 +92,7 @@ EQ: dict[str, dict] = {
         vars=[(r"R(t)", "resistance at the primary frequency (50 kHz)", "Ohm"),
               (r"0.1-0.7\,Hz", "pass band = 6 to 42 breaths/min", "Hz"),
               (r"n", "filter order", "2")],
+        does='Keeps only the part of the neck resistance that changes at breathing speed (6 to 42 breaths per minute).',
         why="Keeps breathing; removes the slow baseline and fluid drift (below 0.1 Hz) and the "
             "heartbeat (about 1 Hz and up). Forward+backward filtering adds no time delay.",
         src="processing.py: respiration_signal, butter_filter", used="Breathing rate, Compensated 1 and 5"),
@@ -98,6 +106,7 @@ EQ: dict[str, dict] = {
               (r"K", "number of segments averaged", ""),
               (r"f^*", "strongest frequency in the band", "Hz"),
               (r"Q", "peak quality; below 3 = no clear rhythm, rate not shown", "3")],
+        does='Finds the strongest repeating rhythm in the breathing signal and reports it as breaths per minute.',
         why="Averaging overlapping spectra (Welch 1967) gives a steady peak from a noisy signal. "
             "BioZ is used first; the accelerometer only if BioZ has no clear rhythm.",
         src="processing.py: dominant_rate_bpm; datastore.py: compute", used="Computed breathing rate, Home tile"),
@@ -107,6 +116,7 @@ EQ: dict[str, dict] = {
              r"r(t)=\mathbf{v}_1^{T}\,\mathbf{a}_{bp}(t)"],
         vars=[(r"\mathbf{v}_1", "first principal component (direction of largest variation)", ""),
               (r"\mathbf{a}_{bp}", "band-passed x, y, z acceleration", "mg")],
+        does='Gets a breathing signal from the small tilting motion of the neck when the impedance signal has no clear rhythm.',
         why="Each breath tilts the neck slightly. PCA makes the result independent of how the board "
             "is rotated. Only used while not moving.",
         src="processing.py: accel_respiration", used="Breathing rate when BioZ is off"),
@@ -122,6 +132,7 @@ EQ: dict[str, dict] = {
               (r"+z", "axis out of the front of the neck", ""),
               (r"+y", "axis toward the wearer's left", ""),
               (r"\mathrm{tilt}", "angle of the body from vertical", "degrees")],
+        does='Uses the direction of gravity seen by the accelerometer to label the sleep position.',
         why="At rest the accelerometer reads +1 g on whichever axis points up, so the axis closest "
             "to vertical gives the position. Supine matters: apnea is often worse on the back.",
         src="processing.py: posture_from_gravity", used="Computed sleep position, Home tile"),
@@ -135,6 +146,7 @@ EQ: dict[str, dict] = {
               (r"\tau_r", "RMS averaging time constant", "1 s"),
               (r"\mathbf{a}_k", "acceleration sample", "mg"),
               (r"T", "motion threshold set on the Home tab", "mg (default 25)")],
+        does='Removes gravity from the acceleration and averages what is left into one movement number (RMS) that is compared to the threshold.',
         why="Subtracting slow gravity leaves movement; its smoothed power is the RMS. "
             "Computed on the device (motion.h); the GUI uses the same maths.",
         src="firmware motion.h; processing.py: motion_rms", used="Raw motion, Home motion, motion gating"),
@@ -143,6 +155,7 @@ EQ: dict[str, dict] = {
         eqs=[r"\tilde{R}=\mathrm{median}\{R_i:\ \mathrm{still}_i\}\ \ \mathrm{every}\ 10\,s"],
         vars=[(r"R_i", "resistance samples in the last 10 s", "Ohm"),
               (r"\mathrm{still}_i", "device motion flag off (if under 6 still samples, all are used)", "")],
+        does='Takes the median resistance of each 10 s block, leaving out samples recorded while moving.',
         why="A median ignores spikes, and leaving out movement removes electrode-shift artifacts, "
             "so slow fluid changes are visible.",
         src="datastore.py: compute", used="Home trend, Compensated 2"),
@@ -156,6 +169,7 @@ EQ: dict[str, dict] = {
               (r"C", "neck circumference above the cricothyroid cartilage (Home tab)", "cm"),
               (r"\mathrm{NFV}", "neck fluid volume; cm^3 = mL", "mL"),
               (r"R_{base}", "median of the first six 10 s trend points (first minute)", "Ohm")],
+        does="Estimates the neck's extracellular fluid volume in mL from resistance and neck size, and its % change since the first minute.",
         why="Eq. 1 of Gavrilovic, Popovic & Yadollahi (EMBC 2015): a model using both neck length and "
             "circumference, because the neck is too short for the long-cylinder model. At 50 kHz the "
             "current mainly measures extracellular water. With L and C fixed, NFV is proportional to "
@@ -166,6 +180,7 @@ EQ: dict[str, dict] = {
         eqs=[r"\mathrm{ECW}=\frac{R_{high}}{R_{low}}=\frac{R_{200\,kHz}}{R_{5\,kHz}}"],
         vars=[(r"R_{low}", "5 kHz: current flows only outside cells, about R_E", "Ohm"),
               (r"R_{high}", "200 kHz: current also crosses cells, about R_E parallel R_I", "Ohm")],
+        does='Divides the high-frequency resistance by the low-frequency resistance from each sweep as an index of extracellular water.',
         why="Cole model: ECW/(ECW+ICW) = R_high/R_low. Rising = fluid shifting outside cells. "
             "An index for change, not an absolute ratio.",
         src="processing.py: ecw_fraction_index", used="Computed ECW, Compensated 4, Home tile"),
@@ -176,6 +191,7 @@ EQ: dict[str, dict] = {
         vars=[(r"\mathrm{IR}", "infrared light counts, last 10 s at 100 Hz", "ADC counts"),
               (r"0.7-3.5\,Hz", "42 to 210 beats/min", "Hz"),
               (r"Q", "peak quality; HR hidden if 2 or below", "2")],
+        does='Filters the infrared light signal to the heartbeat band and reports the strongest rhythm as beats per minute.',
         why="The pulse is the strongest rhythm in the infrared light after removing drift and noise.",
         src="processing.py: ppg_hr_spo2", used="Raw PPG estimates, Compensated 3, Calibration"),
     "spo2": dict(
@@ -188,6 +204,7 @@ EQ: dict[str, dict] = {
               (r"A,\ B", "line chosen in the Home SpO2 dropdown; uncalibrated = 110, 25", ""),
               (r"n", "paired finger-oximeter readings used (1 is enough)", ""),
               (r"\mathrm{RMSE}", "fit error vs finger oximeter, shown under the dropdown", "%")],
+        does='Compares how much the red and infrared light pulse (ratio R) and turns R into an SpO2 estimate with the selected calibration line.',
         why="Oxygenated blood absorbs red and infrared differently, so the pulse ratio tracks SpO2 "
             "(Webster 1997). A calibration keeps the slope 25 and fits A to finger readings, removing this "
             "placement's constant bias; the slope stays uncalibrated. It reads 100 whenever R < (A-100)/25, so "
@@ -204,6 +221,7 @@ EQ: dict[str, dict] = {
               (r"\mu", "adaptation speed", "0.05"),
               (r"\epsilon", "avoids divide-by-zero", "1e-6"),
               (r"e_k", "plotted result: impedance not explained by motion", "Ohm")],
+        does='Learns how much of the accelerometer signal leaks into the breathing signal and subtracts it.',
         why="Movement shows up in both the accelerometer and the impedance; the filter learns and "
             "subtracts that shared part (Widrow & Hoff 1960). May also remove a little true breathing.",
         src="processing.py: nlms_cancel", used="Compensated 1"),
@@ -212,6 +230,7 @@ EQ: dict[str, dict] = {
         eqs=[r"A(t)=\sqrt{2\cdot\frac{1}{N}\sum_{i\in\mathrm{win}}r_i^2},\quad N=6\,s\cdot f_s"],
         vars=[(r"r_i", "band-passed breathing signal", "Ohm"),
               (r"\sqrt{2}\,\mathrm{RMS}", "equals the peak of a sine wave", "")],
+        does='Follows the depth (amplitude) of breathing over a 6 s sliding window.',
         why="Tracks how deep each breath is, ignoring the in/out shape.",
         src="processing.py: breathing_envelope", used="Compensated 5"),
     "events": dict(
@@ -223,6 +242,7 @@ EQ: dict[str, dict] = {
         vars=[(r"\rho", "breath amplitude relative to the last 2 min", ""),
               (r"0.1,\ 0.7", "90 % and 30 % amplitude drop (AASM)", ""),
               (r"\mathrm{hypopnea?}", "amplitude rule met but no SpO2 to confirm", "")],
+        does='Flags stretches of 10 s or more where breathing depth drops sharply compared with the last 2 minutes.',
         why="Rules adapted from the AASM manual (Berry et al. 2012) for airflow; neck impedance is "
             "an unvalidated proxy, so this is screening only.",
         src="processing.py: detect_breathing_events", used="Compensated 5, Home events tile"),
@@ -231,6 +251,7 @@ EQ: dict[str, dict] = {
         eqs=[r"\mathrm{SpO_2}(t)\leq\max_{120\,s}\mathrm{SpO_2}-3\ \ \mathrm{for}\geq 10\,s"],
         vars=[(r"\max_{120\,s}", "highest SpO2 in the previous 2 minutes (baseline)", "%"),
               (r"3", "AASM 3 % criterion", "%")],
+        does='Flags stretches of 10 s or more where SpO2 is 3 % or more below its recent highest value.',
         why="A 3 % drop from recent baseline marks a desaturation. A running maximum is a strict "
             "baseline, so it flags drops readily.",
         src="processing.py: detect_desaturations", used="Compensated 5"),
@@ -238,21 +259,23 @@ EQ: dict[str, dict] = {
         title="Motion gating (grey points / yellow bands)",
         eqs=[r"\mathrm{moving}(t)=\exists\,t':\ |t-t'|\leq 3\,s\ \wedge\ \mathrm{RMS}(t')>T"],
         vars=[(r"T", "motion threshold from the Home tab", "mg")],
+        does='Marks every reading taken within 3 s of movement above the threshold.',
         why="Readings taken while moving are unreliable, so they are greyed out or shaded.",
         src="tab_compensated.py: _moving_at", used="Compensated 1, 3"),
 }
 
-# Plot -> equations shown beside it (keys into EQ, in display order).
+# Plot -> equations opened from the bar beside it (keys into EQ, in display order).
 PLOT_EQS = {
     "computed_r": ["adc_to_ohm", "calibration"],
     "computed_x": ["calibration"],
+    "computed_z": ["adc_to_ohm", "calibration", "zmag"],
     "computed_br": ["resp_bp", "welch_rate", "accel_resp"],
     "computed_posture": ["posture"],
     "computed_sweep": ["adc_to_ohm", "calibration"],
     "computed_nyquist": ["zmag"],
     "computed_ecw": ["ecw"],
-    "home_trend": ["trend"],
-    "home_motion": ["motion"],
+    "home_bioz": ["adc_to_ohm", "calibration"],
+    "home_hr": ["ppg_hr"],
     "raw_vitals": ["ppg_hr", "spo2"],
     "raw_motion": ["motion"],
     "comp_resp": ["resample", "resp_bp", "nlms", "motion_gate"],
@@ -296,18 +319,19 @@ def render(latex: str, pt: float = 10.0, color: str = "#222222") -> QtGui.QPixma
 
 
 def math_label(latex: str, pt: float = 10.0) -> QtWidgets.QLabel:
+    """Typeset formula. If it cannot be drawn, show a short note, never the
+    LaTeX source."""
     lab = QtWidgets.QLabel()
     pm = render(latex, pt)
     if pm is not None:
         lab.setPixmap(pm)
     else:
-        lab.setText(latex)
-        lab.setStyleSheet("font-family: monospace;")
-    lab.setToolTip(latex)
+        lab.setText("(formula needs matplotlib: pip install matplotlib)")
+        lab.setStyleSheet("color:#a00; font-style:italic;")
     return lab
 
 
-def _small(text, color="#555", italic=False, bold=False, pt=8):
+def _small(text, color="#555", italic=False, bold=False, pt=9):
     lab = QtWidgets.QLabel(text)
     lab.setWordWrap(True)
     style = f"color:{color}; font-size:{pt}pt;"
@@ -319,107 +343,122 @@ def _small(text, color="#555", italic=False, bold=False, pt=8):
     return lab
 
 
-# ---------------------------------------------------------------------------
-# Panel beside a plot
-# ---------------------------------------------------------------------------
-_panels: list["EqPanel"] = []
-_visible = True
+def entry_widget(key: str, n: int | None = None) -> QtWidgets.QFrame:
+    """One calculation: title, typeset formulas, variables, what it does, why."""
+    e = EQ[key]
+    box = QtWidgets.QFrame()
+    box.setObjectName("eqbox")
+    box.setStyleSheet("#eqbox { background: #ffffff; border: 1px solid #ddd; border-radius: 4px; }")
+    b = QtWidgets.QVBoxLayout(box)
+    b.setContentsMargins(12, 8, 12, 8)
+    b.setSpacing(4)
+    b.addWidget(_small((f"{n}. " if n else "") + e["title"], color="#222", bold=True, pt=11))
+    for s in e["eqs"]:
+        lab = math_label(s, pt=13)
+        lab.setContentsMargins(12, 2, 0, 2)
+        b.addWidget(lab)
+    b.addWidget(_small("Variables", color="#444", bold=True))
+    g = QtWidgets.QGridLayout()
+    g.setHorizontalSpacing(14)
+    g.setVerticalSpacing(2)
+    for r, (sym, meaning, val) in enumerate(e["vars"]):
+        g.addWidget(math_label(sym, pt=10.5), r, 0, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+        g.addWidget(_small(meaning, color="#333"), r, 1)
+        g.addWidget(_small(val, color="#666"), r, 2)
+    g.setColumnStretch(1, 1)
+    b.addLayout(g)
+    if e.get("does"):
+        b.addWidget(_small("<b>What it does:</b> " + e["does"], color="#333"))
+    b.addWidget(_small("<b>Why:</b> " + e["why"], color="#333"))
+    b.addWidget(_small(f"Code: {e['src']}   ·   Used in: {e['used']}", color="#888", pt=8))
+    return box
 
 
-class EqPanel(QtWidgets.QScrollArea):
-    """Narrow, scrollable column with the formulas used by one plot."""
+class EqWindow(QtWidgets.QWidget):
+    """Pop-out window with the formulas behind one plot. Separate top-level
+    window, so it can stay open beside the GUI while the plot updates."""
 
-    def __init__(self, keys):
-        super().__init__()
-        self.setWidgetResizable(True)
-        self.setFrameShape(QtWidgets.QFrame.StyledPanel)
-        self.setStyleSheet("EqPanel { background: #fbfbf8; }")
-        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
-        body = QtWidgets.QWidget()
-        body.setStyleSheet("background: #fbfbf8;")
-        v = QtWidgets.QVBoxLayout(body)
-        v.setContentsMargins(6, 4, 6, 4)
-        v.setSpacing(2)
-        for k in keys:
-            e = EQ[k]
-            v.addWidget(_small(e["title"], color="#333", bold=True))
-            for s in e["eqs"]:
-                v.addWidget(math_label(s, pt=9.5))
-            v.addSpacing(4)
-        v.addWidget(_small("Details: Math tab", italic=True, color="#888", pt=7))
-        v.addStretch(1)
-        self.setWidget(body)
-        self.setMinimumWidth(90)
-        self.setMinimumHeight(40)       # never makes its plot's row taller
-        self.setToolTip("Formulas used for this plot. Full variable list on the Math tab.")
-        self.setVisible(_visible)
-        _panels.append(self)
+    _open: dict[str, "EqWindow"] = {}
 
-
-def beside(plot, key):
-    """Return a splitter holding `plot` with its equation panel on the right.
-    Drag the divider to resize; the 'Show equations' switch hides all panels."""
-    sp = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
-    sp.setChildrenCollapsible(True)
-    sp.addWidget(plot)
-    sp.addWidget(EqPanel(PLOT_EQS[key]))
-    sp.setStretchFactor(0, 4)
-    sp.setStretchFactor(1, 1)
-    sp.setSizes([800, 230])
-    return sp
-
-
-def set_panels_visible(on: bool):
-    global _visible
-    _visible = bool(on)
-    for p in _panels:
-        p.setVisible(_visible)
-
-
-# ---------------------------------------------------------------------------
-# Math tab
-# ---------------------------------------------------------------------------
-class MathTab(QtWidgets.QWidget):
-    """Every calculation: formulas, variables/constants, and why. Scrollable."""
-
-    def __init__(self, app=None):
-        super().__init__()
+    def __init__(self, plot_key: str, title: str):
+        super().__init__(None, QtCore.Qt.Window)
+        self.setWindowTitle(f"Formulas: {title}" if title else "Formulas")
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         outer = QtWidgets.QVBoxLayout(self)
-        outer.setContentsMargins(6, 4, 6, 4)
-        intro = _small("Every calculation the GUI plots, as the code computes it. Symbol, meaning, value. "
-                       "Formulas beside each plot come from this list.", color="#444", pt=9)
-        outer.addWidget(intro)
+        outer.setContentsMargins(8, 8, 8, 8)
+        if title:
+            outer.addWidget(_small(f"Plot: <b>{title}</b>", color="#333", pt=10))
         sa = QtWidgets.QScrollArea()
         sa.setWidgetResizable(True)
         sa.setFrameShape(QtWidgets.QFrame.NoFrame)
         body = QtWidgets.QWidget()
         v = QtWidgets.QVBoxLayout(body)
-        v.setSpacing(6)
-        for n, (key, e) in enumerate(EQ.items(), 1):
-            box = QtWidgets.QFrame()
-            box.setFrameShape(QtWidgets.QFrame.StyledPanel)
-            box.setStyleSheet("QFrame { background: #fcfcfa; }")
-            b = QtWidgets.QVBoxLayout(box)
-            b.setContentsMargins(10, 6, 10, 6)
-            b.setSpacing(3)
-            head = QtWidgets.QLabel(f"<b>{n}. {e['title']}</b>  "
-                                    f"<span style='color:#888;font-size:8pt'>{e['src']}  ·  used in: {e['used']}</span>")
-            head.setWordWrap(True)
-            b.addWidget(head)
-            for s in e["eqs"]:
-                b.addWidget(math_label(s, pt=12))
-            g = QtWidgets.QGridLayout()
-            g.setHorizontalSpacing(12)
-            g.setVerticalSpacing(1)
-            for r, (sym, meaning, val) in enumerate(e["vars"]):
-                g.addWidget(math_label(sym, pt=9), r, 0, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
-                g.addWidget(_small(meaning, color="#333", pt=9), r, 1)
-                g.addWidget(_small(val, color="#666", pt=9), r, 2)
-            g.setColumnMinimumWidth(1, 380)
-            g.setColumnStretch(3, 1)          # keep the value column next to the meaning
-            b.addLayout(g)
-            b.addWidget(_small("Why: " + e["why"], color="#555", italic=True, pt=9))
-            v.addWidget(box)
+        v.setSpacing(8)
+        for k in PLOT_EQS[plot_key]:
+            v.addWidget(entry_widget(k))
         v.addStretch(1)
         sa.setWidget(body)
         outer.addWidget(sa, 1)
+        scr = QtWidgets.QApplication.primaryScreen()
+        h = 640 if scr is None else min(760, int(scr.availableGeometry().height() * 0.8))
+        self.resize(720, h)
+
+    @classmethod
+    def show_for(cls, plot_key: str, title: str, near: QtWidgets.QWidget | None = None):
+        w = cls._open.get(plot_key)
+        if w is None:
+            w = cls(plot_key, title)
+            cls._open[plot_key] = w
+            w.destroyed.connect(lambda *_: cls._open.pop(plot_key, None))
+            if near is not None:
+                p = near.mapToGlobal(QtCore.QPoint(near.width() + 8, 0))
+                scr = QtWidgets.QApplication.screenAt(p) or QtWidgets.QApplication.primaryScreen()
+                if scr is not None:
+                    g = scr.availableGeometry()
+                    p.setX(max(g.left(), min(p.x(), g.right() - w.width())))
+                    p.setY(max(g.top(), min(p.y(), g.bottom() - w.height())))
+                w.move(p)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        return w
+
+
+class EqBar(QtWidgets.QToolButton):
+    """Thin full-height bar along a plot's right side with a right-pointing
+    triangle. Click: open the formula window for that plot."""
+
+    def __init__(self, plot_key: str, title: str = ""):
+        super().__init__()
+        self.plot_key, self.title = plot_key, title
+        self.setText("▶")                  # ▶
+        self.setFixedWidth(14)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Expanding)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        names = ", ".join(EQ[k]["title"] for k in PLOT_EQS[plot_key])
+        self.setToolTip(f"Show the formulas for this plot: {names}")
+        self.setStyleSheet(
+            "QToolButton { background: #eef1f6; border: 1px solid #cfd6e3; border-radius: 3px;"
+            " color: #4a5a78; font-size: 8pt; padding: 0px; }"
+            "QToolButton:hover { background: #dde5f3; color: #1f3d7a; }")
+        self.clicked.connect(lambda: EqWindow.show_for(self.plot_key, self.title, self))
+
+
+def _plot_title(plot) -> str:
+    try:
+        t = plot.getPlotItem().titleLabel.text
+        import re
+        return re.sub(r"<[^>]+>", "", t or "").strip()
+    except Exception:
+        return ""
+
+
+def beside(plot, key):
+    """Return `plot` with a thin formula bar along its right side."""
+    w = QtWidgets.QWidget()
+    h = QtWidgets.QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(2)
+    h.addWidget(plot, 1)
+    h.addWidget(EqBar(key, _plot_title(plot)))
+    return w

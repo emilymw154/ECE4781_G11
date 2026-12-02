@@ -19,7 +19,8 @@ from dataclasses import asdict, dataclass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB_PATH = os.path.join(HERE, "spo2_calibrations.json")
-UNCAL = "Uncalibrated (110 - 25 R)"
+UNCAL = "No calibration (textbook 110 - 25 R)"
+OLD_UNCAL_NAMES = ("Uncalibrated (110 - 25 R)",)   # saved settings from older versions
 
 
 @dataclass
@@ -36,6 +37,29 @@ class SpO2Cal:
 
     def label(self):
         return self.name
+
+    def is_builtin(self):
+        return self.name == UNCAL
+
+    def breakdown(self) -> list[tuple[str, str]]:
+        """(label, text) rows for the Home calibration breakdown panel: what the
+        textbook line becomes with this calibration's fit."""
+        if self.is_builtin():
+            return [("Fit", "None. Textbook line, not fitted to this sensor or the neck."),
+                    ("Reads 100 %", f"whenever R < {(self.a - 100) / self.b:.2f}")]
+        d = self.a - 110.0
+        rows = [("Change", f"intercept {d:+.2f} (110 to {self.a:.2f}); slope kept at {self.b:g}, "
+                           f"so every reading is {abs(d):.1f} % {'higher' if d >= 0 else 'lower'} than the textbook "
+                           "line at the same R"),
+                ("Fit", f"{self.n} finger reading(s)" + (f" at {self.spo2_range}" if self.spo2_range else "")
+                 + (f", R {self.r_range}" if self.r_range else "")
+                 + (f"; error (RMSE) {self.rmse:.1f} %" if self.rmse == self.rmse else "")),
+                ("Reads 100 %", f"whenever R < {(self.a - 100) / self.b:.2f}")]
+        if self.created:
+            rows.append(("Made", self.created))
+        if self.note:
+            rows.append(("Note", self.note))
+        return rows
 
     def describe(self):
         if self.name == UNCAL:

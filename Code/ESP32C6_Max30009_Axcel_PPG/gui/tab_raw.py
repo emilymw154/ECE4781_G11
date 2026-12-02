@@ -112,7 +112,7 @@ class RawTab(QtWidgets.QWidget):
         set_curve(self.c_hr, vt[m], np.array(st.hr, float)[m], max_gap_s=30)
         set_curve(self.c_spo2, vt[m], np.array(st.spo2, float)[m], max_gap_s=30)
         name = getattr(st, "spo2_cal_name", "")
-        title = ("PPG-derived estimates — uncalibrated" if not name or name.startswith("Uncalibrated")
+        title = ("PPG-derived estimates — uncalibrated" if not name or name.startswith(("Uncalibrated", "No calibration"))
                  else f"PPG-derived estimates — SpO₂ calibration: {name}")
         if title != getattr(self, "_vit_title", None):
             self._vit_title = title

@@ -1,11 +1,11 @@
 """
-run_gui.py - start the NeckBioZ GUI.
+run_gui.py - start the BioZ measurement GUI (live data from the device).
+Recordings are opened in the separate BioZ data app (run_data_app.py).
 
-    python run_gui.py                 normal start (press Connect on Home)
+    python run_gui.py                 normal start (press Connect in the top bar)
     python run_gui.py --sim           start and connect to the built-in simulator
-    python run_gui.py --open FILE.csv open a recording in the Offline tab
-    python run_gui.py --folder DIR    where recordings are saved
-                                      (default: ../recordings next to this folder)
+    python run_gui.py --folder DIR    where recordings are saved (default: the
+                                      folder chosen last time, else ../recordings)
 
     python run_gui.py --selftest 120 --shots DIR
         runs the simulator for 120 s, tests a Bluetooth drop and lost packets,
@@ -45,13 +45,19 @@ def _log_errors_when_windowless():
     sys.excepthook = hook
 
 
+def default_record_folder() -> str:
+    """The folder chosen last time (shared with the data app), else
+    ../recordings next to this folder."""
+    from main_window import QS_KEY
+    d = QtCore.QSettings(*QS_KEY).value("record_folder", "")
+    return str(d) if d else os.path.normpath(os.path.join(HERE, "..", "recordings"))
+
+
 def main():
     _log_errors_when_windowless()
-    ap = argparse.ArgumentParser(description="NeckBioZ GUI")
+    ap = argparse.ArgumentParser(description="BioZ measurement GUI")
     ap.add_argument("--sim", action="store_true", help="connect to the simulator at start")
-    ap.add_argument("--open", metavar="CSV", help="open a recording in the Offline tab")
-    ap.add_argument("--folder", default=os.path.normpath(os.path.join(HERE, "..", "recordings")),
-                    help="recordings folder")
+    ap.add_argument("--folder", default=None, help="recordings folder")
     ap.add_argument("--selftest", type=float, metavar="SECONDS", help=argparse.SUPPRESS)
     ap.add_argument("--shots", metavar="DIR", help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -67,7 +73,7 @@ def main():
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps, True)
     app = QtWidgets.QApplication(sys.argv)
     app.setStyle("Fusion")
-    w = MainWindow(a.folder)
+    w = MainWindow(a.folder or default_record_folder())
     # Open invisible, let every tab finish its first layout pass (the pages
     # resize two or three times as they fit the screen, and on small screens
     # the window goes from its normal size to maximized), then appear in one
@@ -79,11 +85,8 @@ def main():
         w.show()
     QtCore.QTimer.singleShot(150, lambda: w.setWindowOpacity(1.0))
     if a.sim or a.selftest:
-        w.home.source.setCurrentIndex(1)
+        w.top.source.setCurrentIndex(1)
         w.connect_source(True)
-    if a.open:
-        w.offline.load_path(a.open)
-        w.show_tab(w.offline)
     if a.selftest:
         _selftest(app, w, a.selftest, a.shots)
     sys.exit(app.exec_())
@@ -96,13 +99,21 @@ def _selftest(app, w, seconds, shots):
     QtCore.QTimer.singleShot(int(ms * 0.65), lambda: w.sim.lose_packets(3))
     QtCore.QTimer.singleShot(int(ms * 0.6), lambda: w.send("RATE 100"))
     QtCore.QTimer.singleShot(int(ms * 0.7), lambda: w.send("RATE 50"))
+    w.ask_name_on_stop = False
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+    w.sidebar.set_subject("SelfTest")
+    QtCore.QTimer.singleShot(int(ms * 0.1), w.store.start_recording)
+    QtCore.QTimer.singleShot(int(ms * 0.75), lambda: (w.sidebar.n_sweeps.setCurrentIndex(1), w.sidebar._sweep_now()))
+    QtCore.QTimer.singleShot(int(ms * 0.8), lambda: shots and (app.processEvents(), w.grab().save(
+        os.path.join(shots, "sweep_progress.png"))))
 
     def finish():
         if shots:
             os.makedirs(shots, exist_ok=True)
             for k in range(w.tabs.count()):
                 w.tabs.setCurrentIndex(k)
-                if k == 3:
+                if w.tabs.widget(k).widget() is w.comp:
                     for j in range(w.comp.tabs.count()):
                         w.comp.tabs.setCurrentIndex(j)
                         w.comp._last = 0
@@ -114,7 +125,8 @@ def _selftest(app, w, seconds, shots):
                 app.processEvents()
                 w.grab().save(os.path.join(shots, f"tab{k}.png"))
         st = w.store
-        print(f"SELFTEST csv={st.log.path} rows={st.log.rows} gaps={len(st.gaps)} lost={st.lost_packets} "
+        path = w.home.stop_and_name(False) or st.log.path
+        print(f"SELFTEST csv={path} rows={st.log.rows} gaps={len(st.gaps)} lost={st.lost_packets} "
               f"sweeps={len(st.sweeps)} events={len(st.events)} latest={st.latest}")
         w.close()
         app.quit()

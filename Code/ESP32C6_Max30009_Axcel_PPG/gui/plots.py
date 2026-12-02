@@ -146,6 +146,7 @@ class Tile(QtWidgets.QFrame):
 
     def set(self, value, sub=None, color=None):
         self.v.setText(value)
+        self.setToolTip(f"{self.t.text()}: {value}" + (f"\n{sub}" if sub else ""))
         self.v.setStyleSheet(f"color: {color}" if color else "")
         if sub is not None:
             self.s.setText(sub)

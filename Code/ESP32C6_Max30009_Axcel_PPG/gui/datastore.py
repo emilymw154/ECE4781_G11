@@ -44,6 +44,28 @@ CSV_COLUMNS = [
 ]
 
 
+def safe_name(text: str) -> str:
+    """Keep letters, digits, - and _ (spaces become _) for a file name."""
+    out = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in (text or "").strip())
+    return out.strip("_")[:60]
+
+
+def read_metadata(path: str) -> tuple[dict, int]:
+    """Metadata at the top of a recording: ({key: value}, number of '#' lines
+    to skip before the CSV header). Older recordings have none: ({}, 0)."""
+    meta, n = {}, 0
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        for line in f:
+            if not line.startswith("#"):
+                break
+            n += 1
+            body = line[1:].strip()
+            if ":" in body:
+                k, v = body.split(":", 1)
+                meta[k.strip()] = v.strip()
+    return meta, n
+
+
 def date_time_str(ut: float):
     """Unix time -> ("YYYY-mm-dd", "HH:MM:SS.mmm") in local time (the CSV's
     date and time columns)."""
@@ -64,14 +86,47 @@ class CsvLogger:
         self.rows = 0
         self._last_flush = 0.0
 
-    def start(self, folder: str) -> str:
+    def start(self, folder: str, meta: list[tuple[str, str]] | None = None) -> str:
+        """New CSV, written row by row as data arrives (flushed every second),
+        so the file on disk is always up to date. It opens as
+        BioZ_recording_<start time>.csv and is renamed when it is stopped
+        (see finish()).
+
+        The file starts with metadata lines "# key: value" (subject, neck
+        size, SpO2 calibration, firmware, start time), then the normal CSV
+        header row. read_metadata() reads them back; the readers skip them."""
         self.stop()
         os.makedirs(folder, exist_ok=True)
-        self.path = os.path.join(folder, datetime.now().strftime("recording_%Y%m%d_%H%M%S.csv"))
-        self.f = open(self.path, "w", newline="")
+        self.started = datetime.now()
+        self.stamp = self.started.strftime("%Y%m%d_%H%M%S")
+        self.path = os.path.join(folder, f"BioZ_recording_{self.stamp}.csv")
+        self.f = open(self.path, "w", newline="", encoding="utf-8")
+        self.f.write("# NeckBioZ recording\n")
+        for k, v in (meta or []):
+            self.f.write(f"# {k}: {str(v).replace(chr(10), ' ')}\n")
         self.w = csv.DictWriter(self.f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
         self.w.writeheader()
         self.rows = 0
+        return self.path
+
+    def finish(self, name: str) -> str:
+        """Close the file and rename it BioZ_<name>_<start time>.csv. Returns
+        the final path (unchanged if the name is empty or renaming fails)."""
+        self.stop()
+        safe = safe_name(name)
+        if not self.path or not safe:
+            return self.path
+        folder = os.path.dirname(self.path)
+        new = os.path.join(folder, f"BioZ_{safe}_{self.stamp}.csv")
+        k = 2
+        while os.path.exists(new) and os.path.abspath(new) != os.path.abspath(self.path):
+            new = os.path.join(folder, f"BioZ_{safe}_{self.stamp}_{k}.csv")
+            k += 1
+        try:
+            os.replace(self.path, new)
+            self.path = new
+        except OSError:
+            pass
         return self.path
 
     def stop(self):
@@ -193,7 +248,8 @@ class DataStore(QtCore.QObject):
     def __init__(self, record_folder: str):
         super().__init__()
         self.record_folder = record_folder
-        self.auto_record = True
+        self.auto_record = False        # recording starts only with Home > Start recording
+        self.subject_id = ""
         self.log = CsvLogger()
         self.reset_session()
 
@@ -238,19 +294,38 @@ class DataStore(QtCore.QObject):
         # SpO2 = A - B R; chosen on the Home tab (110, 25 = uncalibrated)
         self.spo2_a = getattr(self, "spo2_a", P.SPO2_A_DEFAULT)
         self.spo2_b = getattr(self, "spo2_b", P.SPO2_B)
-        self.spo2_cal_name = getattr(self, "spo2_cal_name", "Uncalibrated (110 - 25 R)")
+        self.spo2_cal_name = getattr(self, "spo2_cal_name", "No calibration (textbook 110 - 25 R)")
         self._last_trend = 0.0
         self._last_events = 0.0
 
     # --------------------------------------------------------- recording --
+    def metadata(self) -> list[tuple[str, str]]:
+        cm = lambda v: f"{v:.1f} cm" if v else "not set"
+        info = self.info
+        return [
+            ("start_time", datetime.now().astimezone().isoformat(timespec="seconds")),
+            ("subject_id", self.subject_id or "not set"),
+            ("neck_length", cm(self.neck_len_cm)),
+            ("neck_circumference", cm(self.neck_circ_cm)),
+            ("spo2_calibration", self.spo2_cal_name),
+            ("spo2_equation", f"SpO2 = {self.spo2_a:.3f} - {self.spo2_b:g} R"),
+            ("firmware", info.fw if info else "unknown (not connected yet)"),
+            ("max30009_part_id", f"0x{info.part_id:02X}" if info else "unknown"),
+            ("bioz_freqs_khz", ", ".join(f"{f / 1000:.1f}" for f in info.freqs_hz) if info else "unknown"),
+        ]
+
     def start_recording(self):
-        p = self.log.start(self.record_folder)
+        p = self.log.start(self.record_folder, self.metadata())
         self.recording_changed.emit(p)
         return p
 
-    def stop_recording(self):
-        self.log.stop()
+    def stop_recording(self, name: str = "") -> str:
+        """Stop and, if a name is given, rename to BioZ_<name>_<start>.csv."""
+        if not self.log.active:
+            return ""
+        p = self.log.finish(name)
         self.recording_changed.emit("")
+        return p
 
     def set_neck_size(self, length_cm: float, circ_cm: float):
         """Neck length (voltage-electrode spacing) and circumference for NFV."""
