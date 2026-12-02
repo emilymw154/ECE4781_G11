@@ -81,6 +81,24 @@ class BiozEngine {
     }
   }
 
+  // Drop queued sweep points and stop a sweep point in progress (BIOZ OFF).
+  // Calibration jobs are kept: they use the on-chip resistor, not the electrodes.
+  void abortSweeps() {
+    Job keep[kQMax]; uint8_t n = 0;
+    for (uint8_t k = 0; k < qLen_; k++) {
+      Job j = q_[(qHead_ + k) % kQMax];
+      if (j.kind != Kind::Sweep) keep[n++] = j;
+    }
+    qHead_ = 0; qLen_ = n;
+    for (uint8_t k = 0; k < n; k++) q_[k] = keep[k];
+    if (job_.kind == Kind::Sweep) {
+      chip_->stop();
+      job_ = {Kind::None, 0};
+      phase_ = Phase::Idle;
+    }
+    sweepQueued_ = false;
+  }
+
   bool calValid() const {
     for (uint8_t f = 0; f < BIOZ_NUM_FREQS; f++) if (!cal_[f].valid) return false;
     return true;
@@ -107,6 +125,7 @@ class BiozEngine {
       } else if (!wantStream_ && phase_ == Phase::Stream) {
         chip_->stop();
         phase_ = Phase::Idle;
+        electrodeOff_ = false;           // no drive, so no lead-off information
       }
     }
     if (phase_ == Phase::Idle) return;

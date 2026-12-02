@@ -250,6 +250,7 @@ class Simulator(QtCore.QObject):
         self.sweep = None          # running sweep: dict(id, idx, next_ms)
         self.sweep_id = 0
         self.cal_done_ms = None
+        self.bioz_on = False       # like the firmware: BioZ off until BIOZ ON
         self.last_motion_burst = -1e9
         self.posture = np.array([0.0, 1000.0, 0.0])
         self.target_posture = self.posture.copy()
@@ -324,6 +325,15 @@ class Simulator(QtCore.QObject):
         elif cmd == "SWEEP":
             self.sched.sweep_due = True
             return
+        elif cmd == "BIOZ":
+            on = arg in ("ON", "1")
+            if on and self.cal_done_ms is not None:
+                self._log("BioZ: wait for the calibration to finish, then turn BioZ on")
+            else:
+                self.bioz_on = on
+                self._log("BioZ ON: drive current on" if on else "BioZ OFF: drive current off")
+            self._send_status()
+            return
         elif cmd == "STATUS":
             self._send_status()
             return
@@ -352,8 +362,10 @@ class Simulator(QtCore.QObject):
         rec = self.sched.state != _Scheduler.IDLE
         if self.sched.state == _Scheduler.TRIG:
             f |= pr.ST_ACCEL_TRIG
-        if rec and self.sweep is None:
+        if rec and self.bioz_on and self.sweep is None:
             f |= pr.ST_BIOZ_RUNNING
+        if self.bioz_on:
+            f |= pr.ST_BIOZ_ENABLED
         if rec:
             f |= pr.ST_PPG_RUNNING
         if self.motion.active:
@@ -373,7 +385,8 @@ class Simulator(QtCore.QObject):
                       quiet_s=int(min(self.motion.quiet_s(now), 65535)), next_rec_s=self.sched.next_rec_s(now),
                       use_period_min=c["uper"], use_record_min=c["urec"], use_quiet_min=c["uquiet"],
                       sweep_period_s=c["swp"], motion_events=self.motion.events & 0xFFFF,
-                      bioz_freq_idx=PRIMARY if (self.sched.state != _Scheduler.IDLE and self.sweep is None) else 0xFF,
+                      bioz_freq_idx=PRIMARY if (self.sched.state != _Scheduler.IDLE and self.bioz_on
+                                                and self.sweep is None) else 0xFF,
                       payload_max=PAYLOAD_MAX)
         self._emit(pr.build_status(self.seq + 1, now, s))
 
@@ -467,7 +480,7 @@ class Simulator(QtCore.QObject):
 
         # BioZ: streaming at the primary frequency, paused during a sweep
         bper = 1000.0 / self._bioz_hz()
-        if rec and self.sweep is None:
+        if rec and self.bioz_on and self.sweep is None:
             while self.next_bioz <= now:
                 t = int(self.next_bioz)
                 ic, qc = z_to_iq_counts(self._z_primary(t))

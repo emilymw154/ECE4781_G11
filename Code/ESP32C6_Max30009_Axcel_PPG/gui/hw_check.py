@@ -219,7 +219,9 @@ def main():
                          "PPG idle (LEDs off): Use mode between recordings, or PPG not found"))
             running = s.flag(pr.ST_BIOZ_RUNNING)
             if not running:
-                why = "calibrating" if s.flag(pr.ST_CAL_RUNNING) else "drive not running"
+                why = ("calibrating" if s.flag(pr.ST_CAL_RUNNING) else
+                       "is OFF (press BioZ ON in the GUI)" if not s.flag(pr.ST_BIOZ_ENABLED) else
+                       "drive not running")
                 rows.append(("Electrodes attached (lead-off)", None, f"not tested: BioZ {why}"))
             else:
                 off = s.flag(pr.ST_ELECTRODE_OFF)

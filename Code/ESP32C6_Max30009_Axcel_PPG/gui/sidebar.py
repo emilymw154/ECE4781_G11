@@ -9,7 +9,9 @@ sidebar.py - the left settings sidebar of the measurement GUI.
                      with the selected calibration's fit
   Mode               Demo (always on) or Use (schedule + motion)
   Use mode settings  shown only in Use mode
-  Calibrate / sweep  BioZ calibration and multi-frequency sweeps
+  Calibrate / sweep  BioZ calibration, BioZ ON/OFF (drive current; off at
+                     boot, ON allowed once a calibration has finished) and
+                     multi-frequency sweeps
 
 Device settings are sent the moment they change (arrow keys or Enter). The
 device keeps them in flash memory and echoes them in its 1 Hz status packet,
@@ -166,6 +168,29 @@ class Sidebar(QtWidgets.QWidget):
                                 "Electrodes can stay on: the chip switches them out internally.")
         self.btn_cal.clicked.connect(lambda: self.app.send("CAL"))
         f.addRow(self.btn_cal)
+        # BioZ ON/OFF: the drive current into the electrodes. The device boots with
+        # it off; ON unlocks once a calibration has finished (device reports a
+        # valid calibration, or we watched one finish this session).
+        self.btn_bioz_on = QtWidgets.QPushButton("BioZ ON")
+        self.btn_bioz_off = QtWidgets.QPushButton("BioZ OFF")
+        self.btn_bioz_on.setToolTip("Starts BioZ measurement (drive current through the electrodes). "
+                                    "Calibrate first.")
+        self.btn_bioz_off.setToolTip("Stops BioZ measurement and any sweep: no drive current.")
+        self.btn_bioz_on.clicked.connect(self._bioz_on)
+        self.btn_bioz_off.clicked.connect(lambda: self.app.send("BIOZ OFF"))
+        self.btn_bioz_on.setEnabled(False)
+        self.btn_bioz_off.setEnabled(False)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self.btn_bioz_on, 1)
+        row.addWidget(self.btn_bioz_off, 1)
+        f.addRow(row)
+        self.bioz_lbl = QtWidgets.QLabel("<small>BioZ off. Connect, then Calibrate.</small>")
+        self.bioz_lbl.setStyleSheet("color:#555;")
+        self.bioz_lbl.setWordWrap(True)
+        f.addRow(self.bioz_lbl)
+        self._cal_seen_running = False   # saw ST_CAL_RUNNING since connecting
+        self._cal_finished = False       # ...and then saw it end
+        self._cal_valid = False
         self.btn_sweep = QtWidgets.QPushButton("Sweep now")
         self.btn_sweep.setToolTip("Measures R and X at every frequency (5, 50, 100, 200 kHz), about 6 s per "
                                   "sweep. Results: Computed tab (sweep, Nyquist, ECW).")
@@ -280,6 +305,48 @@ class Sidebar(QtWidgets.QWidget):
         self.app.send(f"THR {sp.value() if on else THR_OFF_MG}")
         self.app.log("Motion threshold " + (f"on: {sp.value()} mg" if on else "off (set to 2000 mg)"))
 
+    # ------------------------------------------------------------- BioZ --
+    def _bioz_on(self):
+        if not self.app.link_connected():
+            self.bioz_lbl.setText("<small>Connect first</small>")
+            return
+        if not self._cal_valid:
+            r = QtWidgets.QMessageBox.warning(
+                self, "BioZ calibration not valid",
+                "The last calibration did not give valid results (out of range at one or more "
+                "frequencies), so R and X will be uncalibrated.\n\nStart BioZ anyway?",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+            if r != QtWidgets.QMessageBox.Yes:
+                return
+        self.app.send("BIOZ ON")
+
+    def _update_bioz(self, s: pr.Status):
+        cal_running = s.flag(pr.ST_CAL_RUNNING)
+        self._cal_valid = s.flag(pr.ST_CAL_VALID)
+        if cal_running:
+            self._cal_seen_running = True
+        elif self._cal_seen_running:
+            self._cal_finished = True
+        enabled = s.flag(pr.ST_BIOZ_ENABLED)
+        ready = (self._cal_valid or self._cal_finished) and not cal_running
+        found = s.flag(pr.ST_BIOZ_OK)
+        self.btn_bioz_on.setEnabled(found and ready and not enabled)
+        self.btn_bioz_off.setEnabled(found and (enabled or s.flag(pr.ST_SWEEP_RUNNING)))
+        if not found:
+            txt = "BioZ chip not found"
+        elif cal_running:
+            txt = "Calibrating... BioZ ON unlocks when it finishes"
+        elif not ready:
+            txt = "BioZ off. Calibrate first, then press BioZ ON."
+        elif enabled:
+            txt = ("BioZ ON (drive current on)" if s.flag(pr.ST_BIOZ_RUNNING) else
+                   "BioZ ON, waiting for a recording (Use mode idle)" if s.rec_state == 1 else
+                   "BioZ ON, starting...")
+        else:
+            txt = "BioZ off. Ready: press BioZ ON." + ("" if self._cal_valid else
+                                                         " (calibration out of range)")
+        self.bioz_lbl.setText(f"<small>{txt}</small>")
+
     # ------------------------------------------------------------ sweep --
     def _sweep_now(self):
         if not self.app.link_connected():
@@ -307,6 +374,7 @@ class Sidebar(QtWidgets.QWidget):
     # ----------------------------------------------------------- status --
     def on_status(self, s: pr.Status):
         """Show the device's values, unless the user is editing that box now."""
+        self._update_bioz(s)
         if not self.mode.hasFocus():
             self.mode.blockSignals(True)
             self.mode.setCurrentIndex(s.mode)

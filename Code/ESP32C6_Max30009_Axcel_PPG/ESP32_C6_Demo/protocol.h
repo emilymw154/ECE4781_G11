@@ -6,6 +6,7 @@
 //  One GATT service with two characteristics:
 //    DATA  (notify)  device -> GUI   binary packets described below
 //    CMD   (write)   GUI -> device   plain ASCII text commands, e.g. "BUF 500"
+//                                    BioZ drive: "BIOZ ON" / "BIOZ OFF" (off at boot)
 //
 //  Every DATA packet starts with the same 8-byte header (little-endian):
 //    u8  type      packet type (PKT_* below)
@@ -60,6 +61,7 @@ enum StatusFlags : uint16_t {
   ST_CAL_RUNNING   = 1 << 10,
   ST_SWEEP_RUNNING = 1 << 11,
   ST_EXT_CLOCK     = 1 << 12,  // PLL locked to the EV kit's 32.768 kHz oscillator
+  ST_BIOZ_ENABLED  = 1 << 13,  // user turned BioZ ON (command BIOZ ON); off at every boot
 };
 
 // Recording state (PktStatus.recState)

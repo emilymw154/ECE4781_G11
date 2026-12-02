@@ -31,6 +31,9 @@ static BleLink        ble;
 static Settings       cfg;
 
 static bool accelOk = false, ppgOk = false, biozOk = false;
+// BioZ measurement (drive current into the electrodes) runs only after the
+// user sends BIOZ ON. Not saved in flash: every boot starts with BioZ off.
+static bool biozEnabled = false;
 static uint32_t accelPeriodUs = 20000, nextAccelUs = 0, lastAccelMs = 0;
 static uint32_t lastPpgMs = 0, lastStatusMs = 0;
 static int16_t lastHr = -2, lastSpo2 = -2;
@@ -84,6 +87,7 @@ static void sendStatus() {
   if (bioz.calRunning()) f |= ST_CAL_RUNNING;
   if (bioz.sweepRunning()) f |= ST_SWEEP_RUNNING;
   if (max30009.extClock()) f |= ST_EXT_CLOCK;
+  if (biozEnabled) f |= ST_BIOZ_ENABLED;
   s.flags = f;
   s.bufferMs = cfg.bufferMs;
   s.sampleHzSet = cfg.sampleHz;
@@ -165,6 +169,23 @@ static void handleCommand(String line) {
   else if (cmd == "SWP")    { cfg.sweepPeriodS = constrain(v, 0, 3600); changed = true; }
   else if (cmd == "CAL")    { if (biozOk) { bioz.requestCal(); logMsg("BioZ: calibration started (~30 s)"); } else logMsg("BioZ not found"); }
   else if (cmd == "SWEEP")  { if (biozOk) bioz.requestSweep(); }
+  else if (cmd == "BIOZ") {
+    bool on = (arg == "ON" || arg == "1");
+    if (!biozOk) logMsg("BioZ not found");
+    else if (on) {
+      if (bioz.calRunning()) logMsg("BioZ: wait for the calibration to finish, then turn BioZ on");
+      else {
+        if (!bioz.calValid()) logMsg("BioZ ON without a valid calibration: R and X will be uncalibrated");
+        biozEnabled = true;
+        logMsg("BioZ ON: drive current on");
+      }
+    } else {
+      biozEnabled = false;
+      bioz.setStreaming(false);
+      bioz.abortSweeps();
+      logMsg("BioZ OFF: drive current off");
+    }
+  }
   else if (cmd == "STATUS") {
     snprintf(msg, sizeof(msg), "mode=%u rec=%u buf=%u rate=%u thr=%u motion=%.1f mg",
              cfg.mode, sched.state(), cfg.bufferMs, cfg.sampleHz, cfg.motionThrMg, motion.rmsMg());
@@ -172,7 +193,7 @@ static void handleCommand(String line) {
   }
   else if (cmd == "HELP") {
     Serial.println("Commands: HELLO | MODE DEMO|USE | BUF ms | RATE hz | THR mg | UPER min | UREC min |"
-                   " UQUIET min | SWP s | CAL | SWEEP | STATUS");
+                   " UQUIET min | SWP s | CAL | SWEEP | BIOZ ON|OFF | STATUS");
   }
   else { snprintf(msg, sizeof(msg), "Unknown command: %s", line.c_str()); logMsg(msg); }
 
@@ -223,10 +244,10 @@ void setup() {
   bioz.onCal = sendCal;
   bioz.onLog = onBiozLog;
   bioz.begin(&max30009);
-  if (biozOk && !bioz.calValid()) {
-    Serial.println("No stored BioZ calibration: calibrating now (~30 s)");
-    bioz.requestCal();
-  }
+  // BioZ stays off at boot: no calibration and no drive current until the
+  // GUI sends CAL and then BIOZ ON.
+  if (biozOk) Serial.printf("BioZ is OFF. Stored calibration: %s. Send CAL, then BIOZ ON.\n",
+                            bioz.calValid() ? "valid" : "none");
 
   if (!ble.begin(DEVICE_NAME)) Serial.println("Bluetooth start FAILED");
   else Serial.println("Bluetooth advertising as \"" DEVICE_NAME "\"");
@@ -267,8 +288,9 @@ void loop() {
   // 3) Scheduler decides what runs
   sched.update(cfg, motion.active(), motion.quietS(now), now);
   if (biozOk) {
-    bioz.setStreaming(sched.wantBioz());
-    if (sched.wantSweep()) bioz.requestSweep();
+    bioz.setStreaming(biozEnabled && sched.wantBioz());
+    bool sweepDue = sched.wantSweep();                 // read it either way: it clears itself
+    if (sweepDue && biozEnabled) bioz.requestSweep();
   }
   if (ppgOk) ppg.setActive(sched.wantPpg());
 
