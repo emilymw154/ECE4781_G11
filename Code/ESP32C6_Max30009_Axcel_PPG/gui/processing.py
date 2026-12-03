@@ -340,14 +340,17 @@ def breathing_envelope(resp, fs: float, win_s: float = 6.0):
 
 
 def detect_breathing_events(t, resp, fs: float, spo2_t=None, spo2=None, baseline_s=120.0,
-                            apnea_drop=0.9, hypopnea_drop=0.3, min_dur_s=10.0, desat_pct=3.0):
+                            apnea_drop=0.9, hypopnea_drop=0.3, min_dur_s=20.0, desat_pct=3.0):
     """Apnea / hypopnea candidates from a breathing signal.
 
     Rules adapted from the AASM scoring manual (Berry et al. 2012):
-      apnea     : breathing amplitude falls by >= 90 % of baseline for >= 10 s
-      hypopnea  : amplitude falls by >= 30 % for >= 10 s AND SpO2 drops >= 3 %
+      apnea     : breathing amplitude falls by >= 90 % of baseline for >= 20 s
+      hypopnea  : amplitude falls by >= 30 % for >= 20 s AND SpO2 drops >= 3 %
                   (if no SpO2 is available, hypopneas are reported as
                   "unconfirmed")
+    Minimum duration: AASM uses 10 s. This project uses 20 s (min_dur_s) so a
+    BioZ sweep, which pauses the 50 kHz stream for about 9.5 s, cannot by itself
+    look like an event. Apnea and hypopnea share this value.
     Baseline = rolling median of the envelope over the preceding 2 minutes.
     IMPORTANT LIMITATION: the AASM rules are defined for airflow and
     respiratory-effort sensors. Neck impedance is a proxy that has not been
@@ -480,35 +483,126 @@ def ecw_fraction_index(r_low, r_high):
 SPO2_A_DEFAULT = 110.0   # textbook intercept of SpO2 = A - B R (uncalibrated)
 SPO2_B = 25.0            # textbook slope; kept fixed by the one-point offset calibration
 
+# Every SpO2 curve in the GUI is   SpO2 = A - B R + C R^2   (C = 0 for a line).
+# Maxim's MAX30102 reference firmware (RD117 algorithm.h, also shipped in the
+# SparkFun MAX3010x library as spo2_algorithm.h) states its lookup table "is
+# approximated as -45.060*ratioAverage*ratioAverage + 30.354*ratioAverage + 94.845",
+# i.e. A = 94.845, B = -30.354, C = -45.060.
+MAXIM_RD117 = (94.845, -30.354, -45.060)
+
+
+def spo2_curve(r, a: float, b: float, c: float = 0.0):
+    """SpO2 = a - b R + c R^2, unclipped.
+
+    A quadratic turns back on itself past its vertex R_v = b / (2 c) (where
+    dSpO2/dR = 0). For the Maxim curve R_v = 0.337: below it SpO2 would FALL as
+    R falls, which is not physiological, so R is held at R_v there (the curve
+    is flat at its peak, 99.96 %). Lines (c = 0) are unchanged."""
+    r = np.asarray(r, float)
+    if c:
+        rv = b / (2.0 * c)
+        if rv > 0:
+            r = np.maximum(r, rv) if c < 0 else np.minimum(r, rv)
+    out = a - b * r + c * r * r
+    return float(out) if out.ndim == 0 else out
+
 
 def spo2_offset_calibration(ratios, finger_spo2):
     """One-point (offset) SpO2 calibration for SpO2 = A - B R with B = 25 fixed.
 
         A = median( SpO2_finger + B R )    over every paired reading
 
-    Works from a single paired reading and does not need a range of SpO2
-    values (a full slope fit would need readings spread over several %,
-    which cannot be produced safely in healthy volunteers). It removes this
-    sensor/placement's constant bias at the measured SpO2 level; it cannot
-    correct a wrong slope. The median (not the mean) keeps one bad window,
-    e.g. a motion or contact glitch, from shifting A. Returns NaN if there is
-    no valid pair."""
+    Kept for older notes; the GUI now uses spo2_offset_fit (any base curve)."""
     r = np.asarray(ratios, float)
     s = np.asarray(finger_spo2, float)
     ok = np.isfinite(r) & np.isfinite(s)
     return float(np.median(s[ok] + SPO2_B * r[ok])) if ok.any() else float("nan")
 
 
+# ---- "Run calibration" (Home): quality-checked windows, offset-only fit ----
+CAL_WIN_S = 10.0          # same 10 s window the live SpO2 uses
+CAL_STEP_S = 2.0
+CAL_MIN_PI_PCT = 0.02     # perfusion index floor: std of IR pulse / IR mean, in %. The
+                          # no-pulse noise floor in the 2026-12-01 neck recordings was
+                          # ~0.005-0.01 %, so 0.02 % is about 2-4x noise
+CAL_MAX_PI_PCT = 5.0      # larger "pulses" are movement or contact changes, not blood
+CAL_MIN_CORR = 0.8        # red and IR pulses must move together (same heartbeat)
+CAL_MIN_Q = 3.0           # heartbeat peak must stand out of the spectrum (dominant_rate_bpm)
+CAL_MIN_DC = 5000         # IR counts: below this the sensor is not on skin
+CAL_MAX_DC = 250000       # 18-bit ADC full scale is 262143: near it = saturated
+CAL_MOTION_MG = 100       # movement RMS (gravity removed) allowed during a window
+CAL_MIN_GOOD = 10         # good windows needed out of ~26 in 60 s
+
+
+def ppg_window_quality(red, ir, fs: float):
+    """R and the signal-quality numbers for one window of raw red/IR light."""
+    red, ir = fill_nans(red), fill_nans(ir)
+    nan = float("nan")
+    out = dict(r=nan, pi=nan, corr=nan, q=0.0, hr=nan, dc=nan)
+    if len(ir) < fs * 8:
+        return out
+    ira, rea = butter_filter(ir, fs, 0.7, 3.5), butter_filter(red, fs, 0.7, 3.5)
+    dc_ir, dc_red = float(np.mean(ir)), float(np.mean(red))
+    out["dc"] = dc_ir
+    if dc_ir <= 0 or dc_red <= 0 or np.std(ira) == 0 or np.std(rea) == 0:
+        return out
+    hr, q = dominant_rate_bpm(ira, fs, band=(0.7, 3.5))
+    out.update(r=float((np.std(rea) / dc_red) / (np.std(ira) / dc_ir)),
+               pi=float(100 * np.std(ira) / dc_ir),
+               corr=float(np.corrcoef(rea, ira)[0, 1]), q=float(q), hr=float(hr))
+    return out
+
+
+def ppg_window_reject_reason(w: dict, motion_mg: float = float("nan")):
+    """'' if the window is usable for calibration, else a short reason."""
+    if np.isfinite(motion_mg) and motion_mg > CAL_MOTION_MG:
+        return "motion"
+    if not np.isfinite(w["dc"]) or w["dc"] < CAL_MIN_DC:
+        return "no skin contact"
+    if w["dc"] > CAL_MAX_DC:
+        return "saturated"
+    if not np.isfinite(w["pi"]) or w["pi"] < CAL_MIN_PI_PCT:
+        return "low perfusion"
+    if w["pi"] > CAL_MAX_PI_PCT:
+        return "motion"
+    if not (w["q"] >= CAL_MIN_Q and 40 <= w["hr"] <= 180):
+        return "no clear heartbeat"
+    if not w["corr"] >= CAL_MIN_CORR:
+        return "red/IR disagree"
+    return ""
+
+
+def spo2_offset_fit(ratios, ref_spo2: float, a: float, b: float, c: float = 0.0):
+    """Offset-only fit: keep the base curve's shape (b, c) and move it up or
+    down so the MEAN SpO2 over the good windows equals the reference:
+
+        A_new = A + ( ref - mean_i SpO2_base(R_i) )
+
+    Windows whose R is more than 3 scaled MADs (median absolute deviation,
+    a spread measure that ignores outliers) from the median are dropped first.
+    Returns (A_new, kept_ratios, offset)."""
+    r = np.asarray(ratios, float)
+    r = r[np.isfinite(r)]
+    if not len(r):
+        return float("nan"), r, float("nan")
+    med = np.median(r)
+    mad = 1.4826 * np.median(np.abs(r - med))
+    if mad > 0:
+        r = r[np.abs(r - med) <= 3 * mad]
+    d = float(ref_spo2 - np.mean(spo2_curve(r, a, b, c)))
+    return a + d, r, d
+
+
 def ppg_hr_spo2(red, ir, fs: float, spo2_a: float = SPO2_A_DEFAULT, spo2_b: float = SPO2_B,
-                return_ratio: bool = False):
+                return_ratio: bool = False, spo2_c: float = 0.0):
     """Heart rate and SpO2 from raw red/IR light.
 
     Heart rate: band-pass 0.7 - 3.5 Hz (42 - 210 beats/min, close to the
     proposal's 0.7 - 5 Hz), then the dominant rhythm by Welch's method.
     SpO2: "ratio of ratios" R = (AC_red / DC_red) / (AC_ir / DC_ir), where AC is
     the pulsing part and DC the steady part of each light (Webster 1997). The
-    straight-line conversion SpO2 = 110 - 25 R is a commonly used empirical
-    approximation; it is NOT calibrated for this sensor or for the neck (the
+    conversion is spo2_curve (default: straight line 110 - 25 R, a commonly
+    used empirical approximation); it is NOT calibrated for this sensor or for the neck (the
     proposal notes 11.7 % error for uncalibrated neck sensors), so treat SpO2
     from raw PPG as a trend only.
     """
@@ -519,6 +613,6 @@ def ppg_hr_spo2(red, ir, fs: float, spo2_a: float = SPO2_A_DEFAULT, spo2_b: floa
     red_ac = butter_filter(red, fs, 0.7, 3.5)
     hr, q = dominant_rate_bpm(ir_ac, fs, band=(0.7, 3.5))
     r = (np.std(red_ac) / np.mean(red)) / (np.std(ir_ac) / np.mean(ir) + 1e-12)
-    spo2 = float(np.clip(spo2_a - spo2_b * r, 0, 100))
+    spo2 = float(np.clip(spo2_curve(r, spo2_a, spo2_b, spo2_c), 0, 100))
     hr = hr if q > 2 else float("nan")
     return (hr, spo2, float(r)) if return_ratio else (hr, spo2)

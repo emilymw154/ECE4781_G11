@@ -5,7 +5,10 @@ tab_home.py - Home tab: recording controls and two live plots.
               arrives (no separate save step). Stop closes it and asks for a
               name; the file becomes BioZ_<name>_<start time>.csv.
   Plots       live BioZ resistance R at the streaming frequency (calibrated,
-              Ohm) and live heart rate from the PPG.
+              Ohm) and live heart rate from the PPG. Sweeps show live: the
+              stream gap is shaded and labelled "sweep N", a star marks the
+              sweep's 50 kHz R on the trace, and the "Latest sweep" panel on
+              the right plots |Z| and phase vs frequency (older sweeps faded).
 
 The readout boxes, status lights and settings are in the top bar and the
 left sidebar, so they stay visible on every tab.
@@ -19,7 +22,8 @@ import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
 from equations import beside
-from plots import C, PauseHistory, curve, in_window, label, make_plot, pause_box, set_curve, window_combo
+from plots import (C, LatestSweepPanel, PauseHistory, SweepMarks, curve, in_window, label, make_plot, pause_box,
+                   set_curve, window_combo)
 
 
 class HomeTab(QtWidgets.QWidget):
@@ -76,7 +80,17 @@ class HomeTab(QtWidgets.QWidget):
         self.p_hr.setXLink(self.p_bz)
         for p in (self.p_bz, self.p_hr):
             p.setMinimumHeight(110)
-        root.addWidget(beside(self.p_bz, "home_bioz"), 1)
+        # Sweeps: shaded stream gap + "sweep N" label + a star at the sweep's
+        # 50 kHz R on the live trace; the panel on the right shows the whole
+        # sweep (|Z| and phase vs frequency).
+        self.sweep_marks = SweepMarks(self.p_bz, key="r")
+        self.sweep_panel = LatestSweepPanel(self.store)
+        self.sweep_panel.setMinimumWidth(260)
+        self.sweep_panel.setMaximumWidth(360)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(beside(self.p_bz, "home_bioz"), 1)
+        row.addWidget(self.sweep_panel)
+        root.addLayout(row, 1)
         root.addWidget(beside(self.p_hr, "home_hr"), 1)
 
     # ------------------------------------------------------- recording --
@@ -130,6 +144,7 @@ class HomeTab(QtWidgets.QWidget):
         if follow:
             self.p_bz.setXRange(since, now, padding=0)
         info = st.info
+        self.sweep_marks.update(st, info.primary_idx if info else 1)
         f = info.freqs_hz[info.primary_idx] if info and len(info.freqs_hz) > info.primary_idx else None
         title = (f"Live BioZ: resistance R at {f / 1000:.0f} kHz (calibrated)" if f
                  else "Live BioZ: resistance R (calibrated)")

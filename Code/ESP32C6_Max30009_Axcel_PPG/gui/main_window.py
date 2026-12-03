@@ -6,8 +6,8 @@ that drive computing and plotting.
   +--------------------------------------------------------------+
   | top bar: connect, status lights, readout boxes               |
   +-----------+--------------------------------------------------+
-  | sidebar   | tabs: Home, Raw, Computed, Compensated,           |
-  | settings  |       Calibration                                 |
+  | sidebar   | tabs: Home, Raw, Computed, Compensated            |
+  | settings  | (SpO2 calibration: sidebar > Run SpO2 calibration) |
   | [Save]    |                                                   |
   +-----------+--------------------------------------------------+
   | log window (+ sweep progress bar while a sweep runs)          |
@@ -32,7 +32,6 @@ from datastore import DataStore
 from simulator import Simulator
 import protocol as pr
 from sidebar import Sidebar
-from tab_calibration import CalibrationTab
 from tab_compensated import CompensatedTab
 from tab_computed import ComputedTab
 from tab_home import HomeTab
@@ -215,9 +214,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.raw = RawTab(self)
         self.computed = ComputedTab(self)
         self.comp = CompensatedTab(self)
-        self.calibration = CalibrationTab(self)
         for w, name in ((self.home, "Home"), (self.raw, "Raw"), (self.computed, "Computed"),
-                        (self.comp, "Compensated"), (self.calibration, "Calibration")):
+                        (self.comp, "Compensated")):
             self.tabs.addTab(_fit(w), name)
 
         central = QtWidgets.QWidget()
@@ -342,7 +340,6 @@ class MainWindow(QtWidgets.QMainWindow):
             "raw_window": combo(self.raw.win),
             "computed_window": combo(self.computed.win),
             "comp_window": combo(self.comp.win),
-            "cal_window_s": (lambda: self.calibration.win.value(), lambda v: self.calibration.win.setValue(int(v))),
         }
 
     def load_settings(self):

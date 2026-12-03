@@ -398,7 +398,7 @@ METHODS = [
     Method(14, "Breathing events (AASM-adapted)", "Finds apnea / hypopnea candidates from the breathing "
            "amplitude, confirming hypopneas with SpO2 (Berry et al. 2012). Run on BioZ R.", m_events,
            [Param("apnea_drop_pct", "Apnea drop (%)", 90, 50, 100, 1), Param("hypopnea_drop_pct", "Hypopnea drop (%)", 30, 10, 90, 1),
-            Param("min_dur_s", "Minimum duration (s)", 10, 1, 120, 1)]),
+            Param("min_dur_s", "Minimum duration (s)", 20, 1, 120, 1)]),
     Method(15, "Welch spectrum", "Power at each frequency (Welch 1967). Shows breathing, heart and noise peaks.",
            m_welch, [Param("seg_s", "Segment (s)", 60, 2, 3600, 1)]),
     Method(16, "Motion RMS (recomputed from accelerometer)", "Same movement measure as the device, so you can "

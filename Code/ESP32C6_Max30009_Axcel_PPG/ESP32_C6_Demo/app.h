@@ -168,7 +168,28 @@ static void handleCommand(String line) {
   else if (cmd == "UQUIET") { cfg.useQuietMin = constrain(v, 0, 60); changed = true; }
   else if (cmd == "SWP")    { cfg.sweepPeriodS = constrain(v, 0, 3600); changed = true; }
   else if (cmd == "CAL")    { if (biozOk) { bioz.requestCal(); logMsg("BioZ: calibration started (~30 s)"); } else logMsg("BioZ not found"); }
-  else if (cmd == "SWEEP")  { if (biozOk) bioz.requestSweep(); }
+  else if (cmd == "SWEEP")  {
+    if (!biozOk) logMsg("BioZ not found");
+    else if (!biozEnabled) logMsg("BioZ is OFF: press BioZ ON before sweeping");
+    else bioz.requestSweep();
+  }
+  else if (cmd == "SPITEST") {
+    if (!biozOk) logMsg("BioZ not found");
+    else {
+      uint16_t n = (uint16_t)constrain(v > 0 ? v : 1000, 1, 20000), badId, badWr;
+      bioz.setStreaming(false);
+      bioz.service(millis());                    // stops the drive if it was streaming
+      max30009.spiTest(n, badId, badWr);
+      snprintf(msg, sizeof(msg), "SPI test: part ID %u/%u wrong, write+read-back %u/%u wrong",
+               badId, n, badWr, n);
+      logMsg(msg);
+    }
+  }
+  else if (cmd == "SPIHZ") {      // SPIHZ n: MAX30009 SPI clock in Hz (not saved; boot uses BIOZ_SPI_HZ)
+    if (v >= 10000 && v <= 8000000) max30009.setSpiHz((uint32_t)v);
+    snprintf(msg, sizeof(msg), "BioZ SPI clock %lu Hz", (unsigned long)max30009.spiHz());
+    logMsg(msg);
+  }
   else if (cmd == "BIOZ") {
     bool on = (arg == "ON" || arg == "1");
     if (!biozOk) logMsg("BioZ not found");
@@ -177,6 +198,7 @@ static void handleCommand(String line) {
       else {
         if (!bioz.calValid()) logMsg("BioZ ON without a valid calibration: R and X will be uncalibrated");
         biozEnabled = true;
+        sched.clearSweep(millis());   // no sweep right away: first timed sweep comes SWP s after ON
         logMsg("BioZ ON: drive current on");
       }
     } else {
@@ -187,13 +209,14 @@ static void handleCommand(String line) {
     }
   }
   else if (cmd == "STATUS") {
-    snprintf(msg, sizeof(msg), "mode=%u rec=%u buf=%u rate=%u thr=%u motion=%.1f mg",
-             cfg.mode, sched.state(), cfg.bufferMs, cfg.sampleHz, cfg.motionThrMg, motion.rmsMg());
+    snprintf(msg, sizeof(msg), "mode=%u rec=%u buf=%u rate=%u thr=%u motion=%.1f mg bioz_bad_words=%lu",
+             cfg.mode, sched.state(), cfg.bufferMs, cfg.sampleHz, cfg.motionThrMg, motion.rmsMg(),
+             (unsigned long)bioz.badWords());
     logMsg(msg);
   }
   else if (cmd == "HELP") {
     Serial.println("Commands: HELLO | MODE DEMO|USE | BUF ms | RATE hz | THR mg | UPER min | UREC min |"
-                   " UQUIET min | SWP s | CAL | SWEEP | BIOZ ON|OFF | STATUS");
+                    " UQUIET min | SWP s | CAL | SWEEP | BIOZ ON|OFF | SPITEST [n] | SPIHZ hz | STATUS");
   }
   else { snprintf(msg, sizeof(msg), "Unknown command: %s", line.c_str()); logMsg(msg); }
 
@@ -288,7 +311,9 @@ void loop() {
   // 3) Scheduler decides what runs
   sched.update(cfg, motion.active(), motion.quietS(now), now);
   if (biozOk) {
-    bioz.setStreaming(biozEnabled && sched.wantBioz());
+    // After BIOZ ON the 50 kHz stream runs continuously: not gated by the
+    // Demo/Use scheduler, motion or PPG. Only BIOZ OFF stops it.
+    bioz.setStreaming(biozEnabled);
     bool sweepDue = sched.wantSweep();                 // read it either way: it clears itself
     if (sweepDue && biozEnabled) bioz.requestSweep();
   }

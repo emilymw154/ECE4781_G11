@@ -8,11 +8,12 @@ everything over Bluetooth LE to a Python GUI on a PC.
 
 ## Status
 
-- **Firmware** for the Beetle ESP32-C6 (the wearable) and a XIAO ESP32-C3
-  (bench-test build) compiles on ESP32 Arduino cores 3.3.x and 4.0.x.
+- **Firmware** for the Beetle ESP32-C6 (the wearable) compiles on ESP32
+  Arduino cores 3.3.x and 4.0.x. (The XIAO ESP32-C3 bench sketch was removed
+  on 2026-12-02.)
 - **GUI** tested end to end against its built-in simulator on Windows.
-- **Bluetooth link** tested with a bare XIAO ESP32-C3 (no sensors wired): it
-  connects, sends status and takes settings from the GUI.
+- **Bluetooth link** tested (first with a bare XIAO ESP32-C3, now with the
+  Beetle ESP32-C6): it connects, sends status and takes settings from the GUI.
 - **No sensor has been tested on real hardware yet** (MAX30009, MMA8452Q and
   SEN0344 together on the ESP32).
 - **Custom MAX30009 PCB** (KiCad, Rev 1) is in progress; until it is built,
@@ -31,7 +32,7 @@ processing methods and the change log.
 
 | Path | What it is | State |
 |---|---|---|
-| [`Code/ESP32C6_Max30009_Axcel_PPG/`](Code/ESP32C6_Max30009_Axcel_PPG/) | **NeckBioZ firmware + GUI.** `ESP32_C6_Demo/` (Beetle ESP32-C6 sketch), `ESP32_C3/` (same firmware, XIAO ESP32-C3 pins), `gui/` (Python PyQt5 GUI: live tabs, CSV recording, offline processing, simulator) | **Current** |
+| [`Code/ESP32C6_Max30009_Axcel_PPG/`](Code/ESP32C6_Max30009_Axcel_PPG/) | **NeckBioZ firmware + GUI.** `ESP32_C6_Demo/` (Beetle ESP32-C6 sketch), `gui/` (Python PyQt5 GUI: live tabs, CSV recording, offline processing, simulator) | **Current** |
 | [`Code/BioWearable/`](Code/BioWearable/) | Earlier Beetle ESP32-C6 sketch that shows live graphs on a Wi-Fi web page served by the board (MMA8452Q + SEN0344 working, MAX30009 staged). Its own notes: [`README_CODE.md`](Code/BioWearable/README_CODE.md). `BioWearable.zip` is a zipped copy of the same sketch | Older / reference |
 
 ### Hardware design (KiCad)

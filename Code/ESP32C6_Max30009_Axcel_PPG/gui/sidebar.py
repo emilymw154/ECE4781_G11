@@ -4,9 +4,11 @@ sidebar.py - the left settings sidebar of the measurement GUI.
   User info          subject ID, neck length, neck circumference (GUI only;
                      the neck size feeds the NFV equation, the subject ID
                      goes into the recording's file name and first row)
-  SpO2 calibration   pick a saved calibration or "No calibration"; the panel
-                     under it shows what the textbook 110 - 25 R line becomes
-                     with the selected calibration's fit
+  SpO2 calibration   pick a curve: "No calibration", the published Maxim
+                     MAX30102 curve, or a saved calibration; "Run SpO2
+                     calibration" (spo2_run.py) records 60 s at rest and saves an
+                     offset-only fit of the selected curve; the panel under it
+                     shows the selected curve and its fit
   Mode               Demo (always on) or Use (schedule + motion)
   Use mode settings  shown only in Use mode
   Calibrate / sweep  BioZ calibration, BioZ ON/OFF (drive current; off at
@@ -26,6 +28,7 @@ from PyQt5 import QtCore, QtWidgets
 import protocol as pr
 import spo2_cal
 from equations import math_label
+from spo2_run import SpO2CalPanel
 
 THR_OFF_MG = 2000          # largest threshold the firmware accepts: nothing counts as motion
 SWEEP_PERIODS = [(0, "Off"), (30, "every 30 s"), (60, "every 1 min"), (300, "every 5 min"),
@@ -90,9 +93,12 @@ class Sidebar(QtWidgets.QWidget):
         self.spo2_cal = QtWidgets.QComboBox()
         self.spo2_cal.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.spo2_cal.setMinimumContentsLength(16)
-        self.spo2_cal.setToolTip("Which SpO2 line the GUI uses: SpO2 = A - B R. Values already in memory are "
-                                 "re-computed when you switch. New calibrations are made on the Calibration tab.")
+        self.spo2_cal.setToolTip("Which SpO2 curve the GUI uses: SpO2 = A - B R + C R². Values already in memory "
+                                 "are re-computed when you switch. The selected curve is also the base for "
+                                 "Run SpO₂ calibration below.")
         f.addRow(self.spo2_cal)
+        self.spo2_run = SpO2CalPanel(self)
+        f.addRow(self.spo2_run)
         # breakdown: textbook line -> this calibration's line, then the fit details
         self.bd = QtWidgets.QFrame()
         self.bd.setObjectName("bd")
@@ -191,6 +197,7 @@ class Sidebar(QtWidgets.QWidget):
         self._cal_seen_running = False   # saw ST_CAL_RUNNING since connecting
         self._cal_finished = False       # ...and then saw it end
         self._cal_valid = False
+        self._bioz_enabled = False       # device reports BIOZ ON (ST_BIOZ_ENABLED)
         self.btn_sweep = QtWidgets.QPushButton("Sweep now")
         self.btn_sweep.setToolTip("Measures R and X at every frequency (5, 50, 100, 200 kHz), about 6 s per "
                                   "sweep. Results: Computed tab (sweep, Nyquist, ECW).")
@@ -255,7 +262,7 @@ class Sidebar(QtWidgets.QWidget):
         self._cal_selected()
 
     def add_calibration(self, cal):
-        """Called by the Calibration tab: store a new calibration and select it."""
+        """Called by Run SpO2 calibration: store a new calibration and select it."""
         cals = [c for c in spo2_cal.load() if c.name != cal.name] + [cal]
         spo2_cal.save(cals)
         self.reload_cals(select=cal.name)
@@ -265,7 +272,7 @@ class Sidebar(QtWidgets.QWidget):
         if k < 0 or k >= len(self.cals):
             return
         c = self.cals[k]
-        self.store.set_spo2_model(c.a, c.b, c.name)
+        self.store.set_spo2_model(c.a, c.b, c.name, c.c)
         self.spo2_cal.setToolTip(c.name)
         self._show_breakdown(c)
         self.app.top.set_spo2_title(not c.is_builtin())
@@ -274,6 +281,7 @@ class Sidebar(QtWidgets.QWidget):
         while self.bd_lay.count():
             it = self.bd_lay.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
 
         def small(text, color="#555"):
@@ -282,11 +290,16 @@ class Sidebar(QtWidgets.QWidget):
             lab.setStyleSheet(f"color:{color}; font-size:8pt;")
             return lab
 
-        self.bd_lay.addWidget(small("Textbook line (no calibration)"))
-        self.bd_lay.addWidget(math_label(r"\mathrm{SpO_2}=110-25\,R", pt=10))
-        if not c.is_builtin():
-            self.bd_lay.addWidget(small("With this calibration's fit"))
-            self.bd_lay.addWidget(math_label(rf"\mathrm{{SpO_2}}={c.a:.2f}-{c.b:g}\,R", pt=10))
+        base = spo2_cal.builtin(c.base) if not c.is_builtin() else None
+        if base is None and not c.is_builtin():
+            base = spo2_cal.BUILTIN
+        if base is not None:
+            self.bd_lay.addWidget(small(f"Base curve: {base.name}"))
+            self.bd_lay.addWidget(math_label(base.latex(), pt=9))
+            self.bd_lay.addWidget(small("With this calibration's offset"))
+        else:
+            self.bd_lay.addWidget(small("Published curve, no fit"))
+        self.bd_lay.addWidget(math_label(c.latex(), pt=9))
         for lbl, txt in c.breakdown():
             txt = txt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             self.bd_lay.addWidget(small(f"<b>{lbl}:</b> {txt}", "#333"))
@@ -328,6 +341,7 @@ class Sidebar(QtWidgets.QWidget):
         elif self._cal_seen_running:
             self._cal_finished = True
         enabled = s.flag(pr.ST_BIOZ_ENABLED)
+        self._bioz_enabled = enabled
         ready = (self._cal_valid or self._cal_finished) and not cal_running
         found = s.flag(pr.ST_BIOZ_OK)
         self.btn_bioz_on.setEnabled(found and ready and not enabled)
@@ -351,6 +365,9 @@ class Sidebar(QtWidgets.QWidget):
     def _sweep_now(self):
         if not self.app.link_connected():
             self.sweep_lbl.setText("Connect first")
+            return
+        if not self._bioz_enabled:          # device ignores SWEEP while BioZ is off
+            self.sweep_lbl.setText("Turn BioZ ON first")
             return
         self._sweep_total = int(self.n_sweeps.currentData())
         self._sweeps_left = self._sweep_total - 1

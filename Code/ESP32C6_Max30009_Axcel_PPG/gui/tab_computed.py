@@ -19,7 +19,8 @@ import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
 from equations import beside
-from plots import C, POSTURE_COLORS, PauseHistory, curve, in_window, make_plot, pause_box, set_curve, window_combo, with_gaps
+from plots import (C, POSTURE_COLORS, PauseHistory, SweepMarks, curve, in_window, make_plot, pause_box, set_curve,
+                   window_combo, with_gaps)
 
 POSTURE_Y = {"Inverted": 5, "Upright": 4, "Supine": 3, "Prone": 2, "Right side": 1, "Left side": 0, "Unknown": -1}
 
@@ -60,6 +61,9 @@ class ComputedTab(QtWidgets.QWidget):
         self._ph_vb.setXLink(self.p_z.getPlotItem())
         self.c_ph = pg.PlotCurveItem(pen=pg.mkPen(C["ph"], width=1.0, style=QtCore.Qt.DashLine), connect="finite")
         self._ph_vb.addItem(self.c_ph)
+        # sweeps: shaded stream gaps on R, X and |Z|; star = the sweep's 50 kHz |Z|
+        self.sweep_marks = [SweepMarks(self.p_r, key="r"), SweepMarks(self.p_x),
+                            SweepMarks(self.p_z, key="mag")]
         self.p_z.getPlotItem().legend.addItem(self.c_ph, "phase (right axis)")
         self.p_z.getPlotItem().vb.sigResized.connect(
             lambda *_: self._ph_vb.setGeometry(self.p_z.getPlotItem().vb.sceneBoundingRect()))
@@ -156,6 +160,8 @@ class ComputedTab(QtWidgets.QWidget):
             self.c_po.setData(pt, py)
         if follow:
             self.p_r.setXRange(since, now, padding=0)
+        for m in self.sweep_marks:
+            m.update(st, st.info.primary_idx if st.info else 1)
         cal = [c for c in st.cal.values()]
         if cal:
             ok = sum(c.ok for c in cal)

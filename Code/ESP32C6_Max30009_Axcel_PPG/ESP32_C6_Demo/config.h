@@ -7,7 +7,6 @@
 //
 //  Hardware
 //    DFRobot Beetle ESP32-C6 (DFR1117)       microcontroller + Bluetooth LE
-//    (or an ESP32-C3 for bench tests: ESP32_C3 sketch, same code, other pins)
 //    MMA8452Q breakout                       3-axis accelerometer   (I2C)
 //    DFRobot SEN0344 (MAX30102 + MCU)        heart rate + SpO2      (I2C)
 //    MAX30009EVKIT# sensor board             bioimpedance (BioZ)    (SPI)
@@ -24,7 +23,7 @@
 #define FW_VERSION   "1.0.0"
 #define DEVICE_NAME  "NeckBioZ"          // Bluetooth name the GUI searches for
 
-#include "board_pins.h"   // the only file that differs between ESP32_C6_Demo and ESP32_C3
+#include "board_pins.h"   // all pin numbers
 
 #define I2C_HZ         400000UL   // both I2C sensors support 400 kHz fast mode
 
@@ -78,7 +77,9 @@
 // ---------------------------------------------------------------------------
 //  BioZ (MAX30009) - see README "MAX30009 register settings" for the reasoning
 // ---------------------------------------------------------------------------
-#define BIOZ_SPI_HZ             1000000UL  // 1 MHz: safe for breadboard wires; chip allows 24 MHz
+#define BIOZ_SPI_HZ             200000UL   // 200 kHz. The SDO path through the TXB0104 on the
+                                           // breadboard gave 23-50 % bad reads at 1-4 MHz and ~0.1 %
+                                           // at 150-250 kHz (SPITEST, 2026-12-02). Chip allows 24 MHz.
 
 // Stimulus current. IDRV range 2 (5.525 kOhm) + VDRV magnitude 3 (500 mVpk)
 //   = 90.5 uA peak = 64 uA rms (datasheet BIOZ_IDRV_RGE table).

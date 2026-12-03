@@ -169,7 +169,8 @@ class Max30009 {
       write(mx::PLL_CFG1, cfg1 | 0x01);                   // same M: only the dividers change
     }
     // BioZ Cfg 1: DAC_OSR[7:6] | ADC_OSR[5:3] | BG_EN, I/Q still off
-    write(mx::BIOZ_CFG1, (uint8_t)(r.dacOsrCode << 6) | (r.adcOsrCode << 3) | mx::CFG1_BG_EN);
+    cfg1_ = (uint8_t)(r.dacOsrCode << 6) | (r.adcOsrCode << 3) | mx::CFG1_BG_EN;
+    write(mx::BIOZ_CFG1, cfg1_);
     // BioZ Cfg 5: AHPF[7:4] | INA low-noise (0) | demod on (0) | gain
     write(mx::BIOZ_CFG5, (uint8_t)(r.ahpfCode << 4) | BIOZ_GAIN_CODE);
     freqIdx_ = idx;
@@ -192,18 +193,19 @@ class Max30009 {
     if (s == Setup::CalQuad)    c7 |= mx::CFG7_I_CLK_PH;   // both channels in quadrature
     write(mx::BIOZ_CFG7, c7);
     write(mx::BIOZ_CFG3, s == Setup::CalOffset ? mx::V_CURRENT_MIN : mx::V_CURRENT_RUN);
-    currentClamped_ = (s != Setup::CalOffset) && (read(mx::BIOZ_CFG3) != mx::V_CURRENT_RUN);
+    cfg3Read_ = read(mx::BIOZ_CFG3);
+    currentClamped_ = (s != Setup::CalOffset) && (cfg3Read_ != mx::V_CURRENT_RUN);
     flushFifo();
-    uint8_t c1 = read(mx::BIOZ_CFG1);
-    write(mx::BIOZ_CFG1, c1 | mx::CFG1_I_EN | mx::CFG1_Q_EN);
+    // Written from the value setFrequency() programmed, not read-modify-write:
+    // one bad SPI read here used to leave wrong OSR bits or I/Q off (stream stall).
+    write(mx::BIOZ_CFG1, cfg1_ | mx::CFG1_I_EN | mx::CFG1_Q_EN);
     running_ = true;
   }
 
   // Stop I/Q conversions (drive off). Bandgap and PLL stay on so the next
   // start is fast; the datasheet recommends keeping the bandgap on.
   void stop() {
-    uint8_t c1 = read(mx::BIOZ_CFG1);
-    write(mx::BIOZ_CFG1, c1 & ~(mx::CFG1_I_EN | mx::CFG1_Q_EN));
+    write(mx::BIOZ_CFG1, cfg1_);                    // I_EN = Q_EN = 0, bandgap on
     flushFifo();
     running_ = false;
   }
@@ -211,6 +213,26 @@ class Max30009 {
   bool running() const { return running_; }
   uint8_t freqIdx() const { return freqIdx_; }
   bool currentClamped() const { return currentClamped_; }
+  uint8_t cfg3Readback() const { return cfg3Read_; }     // BioZ Cfg 3 as read after start()
+  // SPI clock (Hz). Starts at BIOZ_SPI_HZ; the SPIHZ command changes it at run time
+  // to test a marginal SDO path (TXB0104) at different speeds.
+  void setSpiHz(uint32_t hz) { spiHz_ = hz; }
+  uint32_t spiHz() const { return spiHz_; }
+
+  // SPI link test: reads PART_ID n times and does n write/read-back checks on
+  // BIOZ_LO_THR (0x26, unused by this firmware; its value is restored).
+  // Counts the reads that came back wrong. Any error = unreliable wiring.
+  void spiTest(uint16_t n, uint16_t &badId, uint16_t &badWr) {
+    static const uint8_t pat[4] = {0x55, 0xAA, 0x00, 0xFF};
+    badId = badWr = 0;
+    const uint8_t keep = read(mx::BIOZ_LO_THR);
+    for (uint16_t k = 0; k < n; k++) {
+      if (read(mx::PART_ID) != mx::PART_ID_VALUE) badId++;
+      write(mx::BIOZ_LO_THR, pat[k & 3]);
+      if (read(mx::BIOZ_LO_THR) != pat[k & 3]) badWr++;
+    }
+    write(mx::BIOZ_LO_THR, keep);
+  }
 
   // Drive electrode out-of-range flag (reading Status 2 clears it).
   bool electrodeOff() { return (read(mx::STATUS2) & mx::ST2_DRV_OOR) != 0; }
@@ -218,7 +240,8 @@ class Max30009 {
   // ------------------------------------------------------------------ FIFO ---
   uint16_t fifoCount() {
     uint8_t c1 = read(mx::FIFO_CNT1), c2 = read(mx::FIFO_CNT2);
-    return (uint16_t)((c1 & 0x80) << 1) | c2;        // FIFO_DATA_COUNT[8:0]
+    uint16_t n = (uint16_t)((c1 & 0x80) << 1) | c2;  // FIFO_DATA_COUNT[8:0]
+    return n > 256 ? 0 : n;                          // FIFO holds 256 words: more = bad SPI read
   }
 
   void flushFifo() { write(mx::FIFO_CFG2, mx::V_FIFO_CFG2 | mx::FIFO_FLUSH); }
@@ -228,7 +251,7 @@ class Max30009 {
     uint16_t n = fifoCount();
     if (n > maxWords) n = maxWords;
     if (n == 0) return 0;
-    spi_->beginTransaction(SPISettings(BIOZ_SPI_HZ, MSBFIRST, SPI_MODE0));
+    spi_->beginTransaction(SPISettings(spiHz_, MSBFIRST, SPI_MODE0));
     digitalWrite(cs_, LOW);
     spi_->transfer(mx::FIFO_DATA);
     spi_->transfer(0x80);
@@ -248,7 +271,9 @@ class Max30009 {
     if (v & 0x80000) v -= 0x100000;                  // sign-extend 20-bit two's complement
     return v;
   }
-  static constexpr uint8_t TAG_I = 0x1, TAG_Q = 0x2;
+  // FIFO tags: 0x1 BioZ I, 0x2 BioZ Q, 0xE marker. Anything else (0xF = invalid
+  // data, or a tag damaged by a bad SPI read) is rejected by the engine.
+  static constexpr uint8_t TAG_I = 0x1, TAG_Q = 0x2, TAG_MARKER = 0xE;
 
   // Counts -> Ohm for sine-wave current drive (datasheet p. 38):
   //   Z = counts x VREF / (2^19 x GAIN x 2/pi x I_peak)
@@ -258,7 +283,7 @@ class Max30009 {
 
   // ------------------------------------------------------- raw register IO ---
   uint8_t read(uint8_t reg) {
-    spi_->beginTransaction(SPISettings(BIOZ_SPI_HZ, MSBFIRST, SPI_MODE0));
+    spi_->beginTransaction(SPISettings(spiHz_, MSBFIRST, SPI_MODE0));
     digitalWrite(cs_, LOW);
     spi_->transfer(reg);
     spi_->transfer(0x80);
@@ -268,7 +293,7 @@ class Max30009 {
     return v;
   }
   void write(uint8_t reg, uint8_t val) {
-    spi_->beginTransaction(SPISettings(BIOZ_SPI_HZ, MSBFIRST, SPI_MODE0));
+    spi_->beginTransaction(SPISettings(spiHz_, MSBFIRST, SPI_MODE0));
     digitalWrite(cs_, LOW);
     spi_->transfer(reg);
     spi_->transfer(0x00);
@@ -282,6 +307,9 @@ class Max30009 {
   uint8_t cs_ = 0;
   bool found_ = false, extClock_ = true, pllOn_ = false, running_ = false;
   bool currentClamped_ = false;
+  uint8_t cfg3Read_ = 0;
+  uint8_t cfg1_ = mx::CFG1_BG_EN;                    // BioZ Cfg 1 as last programmed (I/Q off)
+  uint32_t spiHz_ = BIOZ_SPI_HZ;
   uint16_t pllMdiv_ = 0xFFFF;
   uint8_t freqIdx_ = 0, partId_ = 0;
   int8_t bistErr_ = 0;

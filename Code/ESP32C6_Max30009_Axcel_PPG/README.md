@@ -45,9 +45,6 @@ sensors, start with [First power-up](#first-power-up).
 6. **1.8 V only on the MAX30009 side.** The MAX30009 SDO pin is rated to 2.2 V
    maximum (Analog Devices 2021, Absolute Maximum Ratings). Never connect it to
    3.3 V; it goes through the TXB0104 low side.
-7. **ESP32-C3 strapping pins.** On the XIAO ESP32-C3 bench build, GPIO 8 and 9
-   choose the boot mode at reset. If the board boots into download mode with
-   the MAX30009 wired, unplug the D9 (MISO) wire, reset, and plug it back.
 
 ---
 
@@ -56,7 +53,6 @@ sensors, start with [First power-up](#first-power-up).
 | Path | What it is |
 |---|---|
 | `ESP32_C6_Demo/` | Firmware for the real wearable: **DFRobot Beetle ESP32-C6** |
-| `ESP32_C3/` | Same firmware for bench tests on a **Seeed XIAO ESP32-C3** (only `board_pins.h` differs) |
 | `gui/` | Python GUIs (PyQt5 + pyqtgraph): measurement GUI, data app, hardware check, launchers |
 | `docs/` | `NeckBioZ_math_reference.pdf` (every GUI calculation, typeset) and its `.tex` source |
 | `recordings/` | Default folder for recorded CSV files (created on first recording; not in git, see `.gitignore`) |
@@ -110,19 +106,15 @@ GUI files (`gui/`):
 
 ## Quick start
 
-### A. Bench test: XIAO ESP32-C3 (no sensors needed) or no board at all
+### A. Bench test with no hardware (simulator)
 
-1. Install the GUI (see [GUI setup](#gui-setup)), then run
-   `python run_gui.py --sim`. The simulator acts like a complete device, so
-   every tab, the CSV, gap logging and the event detector can be tried with
-   no hardware. On the Home tab, **Simulate 5 s Bluetooth drop** and
-   **Lose 3 packets** test gap logging.
-2. To test the real Bluetooth link: flash `ESP32_C3/ESP32_C3.ino` to the XIAO
-   (see [Arduino setup](#arduino-ide-setup)). With nothing wired, the Serial
-   Monitor shows the accelerometer, PPG and BioZ as `NOT FOUND`; everything
-   else runs. In the GUI choose **Bluetooth (NeckBioZ)** and press **Connect**.
-   You should see status updates, the settings boxes follow the device, and
-   setting changes are echoed in the log.
+Install the GUI (see [GUI setup](#gui-setup)), then run
+`python run_gui.py --sim`. The simulator acts like a complete device, so
+every tab, the CSV, gap logging and the event detector can be tried with
+no hardware. On the Home tab, **Simulate 5 s Bluetooth drop** and
+**Lose 3 packets** test gap logging. (The old XIAO ESP32-C3 bench sketch,
+`ESP32_C3/`, was removed on 2026-12-02; the Beetle sketch also runs with
+nothing wired: the sensors show `NOT FOUND` and the Bluetooth link still works.)
 
 ### B. The real wearable (Beetle ESP32-C6), step by step
 
@@ -165,8 +157,7 @@ GUI files (`gui/`):
 
 ### Pin map (all devices)
 
-Beetle ESP32-C6 (the wearable). Full details and the XIAO C3 pins are in
-[Wiring](#wiring).
+Beetle ESP32-C6 (the wearable). Full details are in [Wiring](#wiring).
 
 | Device | Device pin | Beetle ESP32-C6 pin | Notes |
 |---|---|---|---|
@@ -234,14 +225,14 @@ All logic on the ESP32 side is 3.3 V. The MAX30009 side is 1.8 V.
 
 ### ESP32 to MAX30009 EV kit (SPI)
 
-| Signal | Beetle ESP32-C6 GPIO | XIAO ESP32-C3 pin (GPIO) | Path | EV kit pin |
-|---|---|---|---|---|
-| SCLK (clock) | 23 | D8 (GPIO 8) | direct wire | J1 pin 11 |
-| SDI (data into MAX30009) | 22 | D10 (GPIO 10) | direct wire | J1 pin 12 |
-| SDO (data out of MAX30009) | 21 | D9 (GPIO 9) | **TXB0104: A1 (1.8 V side) ← SDO, B1 (3.3 V side) → ESP32** | J1 pin 13 |
-| CSB (chip select) | 7 | D3 (GPIO 5) | direct wire | J2 pin 8 |
-| 1.8 V | | | from TCR2LF18 | J1 pin 3 |
-| GND | GND | GND | | J1 pins 4, 16 |
+| Signal | Beetle ESP32-C6 GPIO | Path | EV kit pin |
+|---|---|---|---|
+| SCLK (clock) | 23 | direct wire | J1 pin 11 |
+| SDI (data into MAX30009) | 22 | direct wire | J1 pin 12 |
+| SDO (data out of MAX30009) | 21 | **TXB0104: A1 (1.8 V side) ← SDO, B1 (3.3 V side) → ESP32** | J1 pin 13 |
+| CSB (chip select) | 7 | direct wire | J2 pin 8 |
+| 1.8 V | | from TCR2LF18 | J1 pin 3 |
+| GND | GND | | J1 pins 4, 16 |
 | INT | not used (the firmware polls) | | | J2 pin 6 |
 
 Why only SDO goes through the level shifter: SCLK, SDI and CSB tolerate up to
@@ -271,13 +262,13 @@ EL1/EL2B/EL3B/EL4 as in `Pics/BioMUX_settings.png` (repository root).
 
 ### Accelerometer (MMA8452Q breakout, I2C)
 
-| MMA8452Q | Beetle ESP32-C6 | XIAO ESP32-C3 |
-|---|---|---|
-| VCC (3.3 V) | 3V3 | 3V3 |
-| GND | GND | GND |
-| SDA | GPIO 19 | D4 (GPIO 6) |
-| SCL | GPIO 20 | D5 (GPIO 7) |
-| SA0 | either; the firmware tries 0x1D then 0x1C | |
+| MMA8452Q | Beetle ESP32-C6 |
+|---|---|
+| VCC (3.3 V) | 3V3 |
+| GND | GND |
+| SDA | GPIO 19 |
+| SCL | GPIO 20 |
+| SA0 | either; the firmware tries 0x1D then 0x1C |
 
 ### PPG: MH-ET LIVE MAX30102 board (I2C address 0x57)
 
@@ -297,8 +288,7 @@ placement may produce substantially different results from fingertip use.
 
 ### Status LED
 
-Beetle: on-board blue LED (GPIO 15). XIAO ESP32-C3 has no user LED; optional
-LED + 330 Ω to GND on D2 (GPIO 4). Off = waiting for the GUI; on = connected;
+Beetle: on-board blue LED (GPIO 15). Off = waiting for the GUI; on = connected;
 blinking = connected and recording BioZ/PPG.
 
 ---
@@ -308,16 +298,18 @@ blinking = connected and recording BioZ/PPG.
 1. **Board package:** Tools > Board > Boards Manager > "esp32" by Espressif.
    Tested to compile with **3.3.4**, **3.3.13** and **4.0.0**. The Bluetooth code picks the
    right API automatically (`ESP_ARDUINO_VERSION_MAJOR`).
-2. **Board:**
-   - Beetle: Tools > Board > esp32 > **DFRobot Beetle ESP32-C6**
-   - XIAO: Tools > Board > esp32 > **XIAO_ESP32C3**
+2. **Board:** Tools > Board > esp32 > **DFRobot Beetle ESP32-C6**
 3. **Tools > USB CDC On Boot > Enabled** (otherwise the Serial Monitor is silent).
 4. **PPG library:** None required for the selected raw MAX30102 build. The firmware accesses the sensor registers directly over I2C.
-5. Open `ESP32_C6_Demo/ESP32_C6_Demo.ino` (or `ESP32_C3/ESP32_C3.ino`), Upload,
-   open the Serial Monitor at **115200** baud.
+5. Open `ESP32_C6_Demo/ESP32_C6_Demo.ino`, Upload, open the Serial Monitor at
+   **115200** baud.
 
-Flash use: C6 about 59-62 %, C3 about 51-53 % (default partition scheme).
-On core 3.3.4: C6 59 % (783,984 bytes), C3 51 % (681,494 bytes); RAM 8 % on both.
+Flash use: about 58 % (762,952 bytes on core 3.3.8, 2026-12-02); RAM 7 %.
+
+Command-line build and upload (the arduino-cli bundled with the Arduino IDE):
+`arduino-cli compile --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc ESP32_C6_Demo`
+then `arduino-cli upload --fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc -p COM5 ESP32_C6_Demo`
+(use your COM port).
 
 ### Serial Monitor commands (same as the GUI sends)
 
@@ -333,7 +325,10 @@ On core 3.3.4: C6 59 % (783,984 bytes), C3 51 % (681,494 bytes); RAM 8 % on both
 | `UQUIET min` | Use mode: quiet time before returning to the schedule | 0-60 |
 | `SWP s` | Sweep period while BioZ runs (0 = off) | 0-3600 |
 | `CAL` | Run the BioZ calibration (about 30 s) | |
-| `SWEEP` | One frequency sweep now | |
+| `BIOZ ON` / `BIOZ OFF` | Drive current and the 50 kHz stream on / off (off at every boot) | |
+| `SWEEP` | One frequency sweep now (refused while BioZ is OFF) | |
+| `SPITEST n` | MAX30009 SPI self-test: n part-ID reads and n write/read-back checks; any error = unreliable link | 1-20000 |
+| `SPIHZ hz` | MAX30009 SPI clock for this session (not saved; boot uses `BIOZ_SPI_HZ`) | 10000-8000000 |
 | `STATUS` | Print the current state | |
 | `HELP` | List commands | |
 
@@ -348,11 +343,13 @@ Settings are saved in flash (NVS) and survive a reboot.
    (`WHO_AM_I 0x2A`), PPG, and `MAX30009 part ID 0x42`.
 2. **Clock:** the log says whether the PLL locked on the kit's 32.768 kHz
    oscillator (Y1) or fell back to the internal one. External is expected.
-3. **Calibration** runs automatically the first time (about 30 s; it uses the
+3. **BioZ is OFF at boot** (`BioZ is OFF. Stored calibration: ... Send CAL,
+   then BIOZ ON.`). Nothing calibrates or drives current on its own. Press
+   **Calibrate BioZ** in the GUI (or send `CAL`, about 30 s; it uses the
    on-chip 600 Ω resistor, so electrodes may be on or off). Coefficients are
-   printed (`CAL f=... ok=1 ...`) and saved in flash. Re-run with `CAL` after
-   changing current, gain or frequencies (a changed setting also invalidates
-   the saved calibration automatically).
+   printed (`CAL f=... ok=1 ...`, Icoef/Qcoef near 0.9-1.0) and saved in
+   flash. Then press **BioZ ON**. Re-run `CAL` after changing current, gain or
+   frequencies (a changed setting also invalidates the saved calibration).
 4. Connect the GUI. Check the **Sensors** tile: all OK, calibration valid,
    clock "kit 32.768 kHz".
 5. **Resistor test before skin:** put a ~100 Ω resistor across the sense pair
@@ -360,6 +357,34 @@ Settings are saved in flash (NVS) and survive a reboot.
    should read close to the middle resistor and phase near 0 degrees.
 6. Then electrodes on the neck (see the safety notes). Typical 50 kHz neck
    values are tens of ohms; breathing shows as a small ripple on the Raw tab.
+
+### BioZ bench test with a 2R1C load
+
+A known RC load checks the whole BioZ chain (SPI, calibration, counts-to-ohm
+maths, phase correction) before skin. Load: Re = 470 Ω in parallel with
+(Ri = 330 Ω in series with Cm = 4.7 nF), drive EL1/EL4 and sense EL2B/EL3B on
+its two ends.
+
+1. `SPITEST 3000` (Serial Monitor or BLE). Expect 0 or a few errors per 1000.
+   Tens of percent wrong = the SDO path is failing (see Troubleshooting).
+2. `CAL`, wait for `BioZ: calibration finished`; every line must say `ok=1`.
+3. `BIOZ ON`, then `SWEEP` (or GUI: Calibrate, BioZ ON, Sweep now).
+4. Compare the Computed tab sweep table with the table below.
+
+| Frequency | Expected abs(Z) / phase | Measured 2026-12-02 (fixed firmware) |
+|---|---|---|
+| 1 kHz | 469.9 Ω / -0.8° | (not swept) |
+| 5 kHz | 467.3 Ω / -3.9° | 458.4 Ω / -3.7° |
+| 10 kHz | 459.6 Ω / -7.7° | (not swept) |
+| 20 kHz | 432.9 Ω / -14.3° | (not swept) |
+| 50 kHz | 337.8 Ω / -23.8° | 339.7 Ω / -23.0° |
+| 100 kHz | 255.8 Ω / -22.8° | 258.3 Ω / -22.8° |
+| 200 kHz | 213.2 Ω / -15.2° | 213.1 Ω / -15.5° |
+| 500 kHz | 197.2 Ω / -6.8° | (not swept) |
+
+Seven sweeps in a row agreed to 0.1 %; the 50 kHz stream read 339.7 Ω /
+-23.0°. Before the SPI fix the same load read about 1570 Ω / -9.5° at every
+frequency, with every calibration "out of range" (Icoef 0.003-0.01).
 
 ---
 
@@ -443,14 +468,142 @@ with VREF = 1 V, gain = 10, I_peak = 0.5 V / 5,525 Ω = 90.5 µA.
 
 **Modes**
 
-- **Demo:** accelerometer, PPG and BioZ always on; a sweep every "Sweep every"
-  seconds.
-- **Use:** accelerometer always on. Every *Record every* minutes, BioZ + PPG
-  record for *Record for* minutes (default 5 of every 30). Motion above the
+- **Demo:** accelerometer and PPG always on; BioZ as described below; a sweep
+  every "Sweep every" seconds while BioZ is ON.
+- **Use:** accelerometer always on; BioZ streams continuously once BioZ is ON
+  (not scheduled). Every *Record every* minutes, the PPG and timed sweeps
+  run for *Record for* minutes (default 5 of every 30). Motion above the
   threshold starts recording at once (state "Triggered"). After motion has
   stayed below the threshold for *Quiet before sleep* minutes (default 2), it
   returns to the schedule. Each recording starts with a sweep. CSV rows from a
   triggered recording have `accel_triggered = 1`.
+
+**BioZ ON / OFF and sweeps**
+
+- BioZ is OFF at every boot and after `BIOZ OFF`: no drive current, no
+  automatic calibration, no automatic sweep. `SWEEP` is refused while OFF, and
+  the GUI's Sweep now button shows "Turn BioZ ON first".
+- `BIOZ ON` starts the 50 kHz stream and it runs continuously until `BIOZ OFF`.
+  It is not gated by the Demo/Use scheduler, motion or the PPG (finger on or
+  off). Any sweep that was pending from before ON is dropped, so the first
+  automatic sweep comes one "Sweep every" period after ON.
+- A sweep or calibration pauses the stream while the chip visits the other
+  frequencies (about 9.5 s per sweep: 4 x (0.7 s settle + 1.5 s average) plus
+  the stream's own settle). The stream restarts right after. With "Auto-sweep"
+  Off (`SWP 0`) the stream is never interrupted except when you press Sweep now.
+- Stream watchdog: if the chip delivers no samples for 1 s while streaming, the
+  firmware logs `BioZ: no stream data for 1 s, restarting the 50 kHz stream`
+  and restarts it.
+
+**MAX30009 SPI link** runs at 200 kHz. See the next section for why.
+
+### SPI clock lowered to 200 kHz (why, and the tradeoffs)
+
+**What SPI is here.** The ESP32 talks to the MAX30009 over four wires (SPI). The
+"SPI clock" is how fast the bits are sent on those wires. It is set by
+`BIOZ_SPI_HZ` in `ESP32_C6_Demo/config.h`, which was 1 MHz and is now
+**200 kHz**.
+
+**Why it was lowered.** The MAX30009 runs at 1.8 V, so the wire that carries
+data *back* to the ESP32 (SDO) only swings to 1.8 V. It has to go through the
+TXB0104 level shifter to become a 3.3 V signal the ESP32 can read. The TXB0104
+is an "auto-direction" shifter with a weak output, and the long breadboard
+wires add capacitance. Together they make each 0-to-1 change on SDO slow. At a
+fast clock the ESP32 reads the bit before it has settled, so it reads wrong
+values. Measured with the `SPITEST` command (part-ID reads that came back wrong):
+
+| SPI clock | Wrong reads |
+|---|---|
+| 4 MHz | 1559 of 3000 (52 %) |
+| 1 MHz (old setting) | 700-813 of 3000 (23-27 %) |
+| 500 kHz | 496 of 3000 (17 %) |
+| 250 kHz | 6 of 10,000 (0.06 %) |
+| 200 kHz (new setting) | 2 of 10,000 (0.02 %); 10 of 10,000 write/read-back checks (0.1 %) |
+| 150 kHz | 2 of 10,000 (0.02 %) |
+| 100 kHz | 1 of 3000 |
+
+**200 kHz vs 100 kHz (kept 200 kHz).** Three `SPITEST 10000` runs at each
+speed, alternating, 2026-12-02 (wrong part-ID reads + wrong write/read-back
+checks):
+
+| Run | 200 kHz | 100 kHz |
+|---|---|---|
+| 1 | 4 + 12 = 16 | 1 + 9 = 10 |
+| 2 | 2 + 6 = 8 | 0 + 4 = 4 |
+| 3 | 5 + 12 = 17 | 3 + 9 = 12 |
+| Total | 41 of 60,000 (0.07 %) | 26 of 60,000 (0.04 %) |
+
+100 kHz was a little lower on average but not consistently: one 200 kHz run
+beat two 100 kHz runs. The remaining errors look like noise on the long wire,
+not timing, so halving the clock again gains little and doubles the SPI time.
+200 kHz stays.
+
+Writes to the chip were never the problem. They use the other data wire (SDI),
+which the ESP32 drives directly at 3.3 V. Only reads were: the chip ID, the
+FIFO sample count, the FIFO samples and register read-backs. Wrong reads caused
+the flat ~1570 Ω readings, the failed calibration and the stream stalls (see the
+change log, v1.2.0).
+
+**What it does NOT change.** The SPI clock only sets how fast bytes move over the
+wire. The BioZ sample rate is set inside the MAX30009 (195.25 I/Q pairs per
+second at 50 kHz, averaged to 48.8 per second for the GUI) and is unchanged.
+The resolution is unchanged too (20-bit samples). Nothing about the
+measurement itself is different.
+
+**How busy the bus is.** Each I/Q pair is 2 FIFO words of 3 bytes = 6 bytes.
+195.25 pairs/s x 6 bytes x 8 bits = about 9,400 bits/s of sample data, which is
+**about 5 % of the 200,000 bits/s** the bus can carry. The firmware also checks
+the FIFO sample count on every pass of the main loop (2 register reads,
+6 bytes = 0.24 ms at 200 kHz). That check only fills time the loop would
+otherwise spend idle.
+
+**Tradeoffs.**
+
+- *CPU time.* Each SPI transfer now blocks the processor 5 times longer than at
+  1 MHz (estimated from the byte counts; not timed on the chip):
+  - The FIFO count check takes about 0.24 ms (was about 0.05 ms).
+  - A typical FIFO read of a few pairs (say 4 pairs = 24 bytes) takes about
+    1 ms.
+  - The worst case, a completely full FIFO (256 words), would take about 31 ms.
+    That only happens after the loop was blocked for over a second.
+- *Effect on the other sensors: none seen.* Measured over Bluetooth with BioZ
+  ON vs OFF (60 s each, 2026-12-02):
+
+  | Sensor | Rate (BioZ OFF → ON) | Longest gap (OFF → ON) | Late samples |
+  |---|---|---|---|
+  | Accelerometer | 50.05 → 50.02 /s | 24 → 27 ms | none |
+  | PPG | 100.09 → 100.06 /s | 11 → 20 ms | none |
+  | BioZ | - → 48.83 /s (48.81 expected) | - → 25 ms | none |
+
+  Bluetooth packets kept flowing normally.
+- *Remaining bad reads (~0.1 %).* These are handled as follows:
+  - A FIFO count above 256 (impossible) is ignored.
+  - Register settings are written from a stored copy instead of being read
+    back first.
+  - If the stream ever stops, the watchdog restarts it within 1 s.
+
+  - Every FIFO word's tag is checked. Only I (0x1), Q (0x2) and marker (0xE)
+    are accepted; any other tag is dropped.
+  - Words must come in I, Q order. A Q without an I, or an I followed by
+    another I, is dropped and the firmware re-syncs on the next I.
+  - Dropped words are counted. `STATUS` shows `bioz_bad_words=N` (since boot).
+  - Tag and order checks apply to the stream, sweeps and calibration alike.
+  - On the 50 kHz stream, each raw I and Q value goes through a
+    **median-of-3 filter** before the average of 4, so one corrupted value
+    with a valid tag is replaced by its neighbours instead of showing as a
+    spike. Breathing and pulse are far slower than 195 pairs/s, so the real
+    signal is unchanged. Sweep and calibration points are averages of 117-390
+    pairs, so one bad value moves them by well under 1 %.
+- *Wiring sensitivity.* Longer, moved or loose SDO wires can bring the errors
+  back. If readings look wrong, run `SPITEST 3000` first.
+
+**Permanent fix for the final build.** Use short wires, and replace the TXB0104
+on the SDO line with a one-way buffer made for push-pull signals, powered so
+that it outputs 3.3 V (for example a **74LVC1T45** with VCCA = 1.8 V and
+VCCB = 3.3 V, or an **SN74LV1T34** at 3.3 V). Then raise `BIOZ_SPI_HZ` in
+`config.h` back to 1 MHz or more. Check with `SPITEST 10000`: expect 0 wrong at
+the new speed before keeping it. (`SPIHZ <hz>` lets you try a speed without
+re-flashing; it resets to `BIOZ_SPI_HZ` at the next boot.)
 
 **Motion detector** (`motion.h`, same maths in `processing.motion_rms`):
 gravity is tracked with a 2 s low-pass filter and subtracted; the remainder
@@ -550,12 +703,36 @@ stay visible on every tab. Settings boxes always show the value the
 **device** is using.
 
 - **Home:** Start / Stop recording (Stop asks for a name), live BioZ
-  resistance R and live heart rate.
+  resistance R and live heart rate. **Sweeps show live** (see below), with a
+  **Latest sweep** panel to the right of the BioZ plot.
 - **Raw:** accelerometer x/y/z, BioZ I and Q counts, raw PPG red and IR,
-  motion RMS. Grey bands = Bluetooth gaps. Pause to zoom freely.
+  motion RMS. Grey bands = Bluetooth gaps; purple bands = sweeps. Pause to
+  zoom freely.
 - **Computed:** calibrated R, X, |Z| and phase, breathing rate, sleep
   position; latest sweep (R and −X vs frequency, Nyquist plot, table) and the
-  ECW index per sweep.
+  ECW index per sweep. Sweeps are marked on R, X and |Z| as on Home.
+
+**Live sweeps.** A sweep pauses the 50 kHz stream for about 9.5 s while the
+chip measures 5, 50, 100 and 200 kHz. On the live BioZ plots (Home R; Raw I
+and Q; Computed R, X, |Z|):
+
+- the pause is shaded **light purple** and labelled **"sweep N"** (from the
+  last stream sample before the sweep to the first one after it);
+- a **purple star** marks the sweep's own **50 kHz** value on the 50 kHz
+  trace (R on Home and Computed R, |Z| on Computed). Only the 50 kHz point is
+  put on the time trace, because the other frequencies have different values
+  and would look like jumps. Hover the star for |Z|, phase, R and X.
+
+The **Latest sweep** panel (Home, right) plots |Z| and phase against
+frequency (log axis, 5-200 kHz) for the newest sweep in blue, with up to 3
+earlier sweeps in faded grey. Hover a point for its values; the table under
+the plots lists the newest sweep. It updates when each sweep finishes.
+Sweep results are also saved in the recording CSV as `row_type = sweep` rows
+(one per frequency: I/Q counts, R, X, |Z|, phase, `note` = "sweep N n=...").
+
+Checked on the 2R1C load (2026-12-02): two sweeps showed 5 kHz 458.7 Ω /
+-3.7°, 50 kHz 339.5 Ω / -23.0°, 100 kHz 258.2 Ω / -22.8°, 200 kHz 213.1 Ω /
+-15.4°; each shaded gap was 9.5 s.
 - **Compensated** (one plot per sub-tab): 1 respiration before/after motion
   cancellation, 2 neck impedance by sleep position with movement excluded,
   3 HR/SpO2 with readings during movement flagged, 4 fluid index,
@@ -635,7 +812,7 @@ Each function's comment explains what, why and the source. Summary:
 | Breathing from accel | Band-pass each axis, combine with PCA | Fallback when BioZ is off; orientation independent | design choice |
 | Sleep position | Gravity direction (2 s mean) | Supine vs side matters for positional OSA | design choice |
 | Motion cancellation | NLMS adaptive filter, accelerometer as reference | Removes impedance changes explained by movement | Widrow & Hoff 1960; Haykin 2002 |
-| Apnea / hypopnea | Amplitude drop ≥ 90 % / ≥ 30 % for ≥ 10 s vs 2-min baseline; hypopnea confirmed by ≥ 3 % SpO2 drop | AASM-style rules applied to an impedance proxy | Berry et al. 2012 |
+| Apnea / hypopnea | Amplitude drop ≥ 90 % / ≥ 30 % for ≥ 20 s vs 2-min baseline; hypopnea confirmed by ≥ 3 % SpO2 drop. **The AASM standard is 10 s; 20 s is a project choice** so a BioZ sweep (which pauses the 50 kHz stream for about 9.5 s) cannot by itself look like an event. Apnea and hypopnea share this setting (`min_dur_s` in `processing.detect_breathing_events`; Offline method 14 default is also 20 s) | AASM-style rules applied to an impedance proxy | Berry et al. 2012 |
 | Desaturation | SpO2 ≥ 3 % below 2-min max for ≥ 10 s | Oxygen desaturation index | Berry et al. 2012 |
 | Neck fluid volume | NFV = (ρ² L⁵ C² / (4π R²))^(1/3), ρ = 47 Ω·cm, R = 50 kHz resistance, L = voltage-electrode spacing, C = neck circumference (both entered on Home); ΔNFV% = ((R_baseline / R)^(2/3) − 1) × 100 | Mainly extracellular neck fluid; model fits a short, wide neck better than a long cylinder | Gavrilovic, Popovic & Yadollahi 2015 (EMBC, doi:10.1109/EMBC.2015.7319758), Eq. 1 |
 | ECW index | R_200kHz / R_5kHz | Share of extracellular fluid (rises with fluid shift into the neck) | Cole & Cole 1941; Kyle et al. 2004; White & Bradley 2013 |
@@ -696,7 +873,10 @@ this test.
 
 | Symptom | Check |
 |---|---|
-| Serial Monitor empty | Tools > USB CDC On Boot > Enabled; 115200 baud |
+| Serial Monitor empty | Tools > USB CDC On Boot > Enabled; 115200 baud. With arduino-cli use `--fqbn esp32:esp32:esp32c6:CDCOnBoot=cdc` |
+| BioZ reads about 1570 Ω / -9.5° at every frequency, calibration "out of range" (Icoef near 0.005), sweep points report far more samples than possible | Bad SPI reads on SDO. Send `SPITEST 3000`. If many are wrong, lower the clock (`SPIHZ 200000` to test, `BIOZ_SPI_HZ` to keep), shorten the SDO wire, or replace the TXB0104 on SDO with a one-way translator (e.g. 74LVC1T45) |
+| BioZ stream stops for tens of seconds | Fixed in v1.2.0 (bad read in a read-modify-write left I/Q off). If `no stream data for 1 s` appears often, run `SPITEST` |
+| Many "possible hypopnea" events with no finger on the PPG | Hypopneas are found from the BioZ breathing amplitude; with no SpO2 they are kept as unconfirmed (`hypopnea?`). A stalled or clipped BioZ stream, or a fixed test load (no breathing), gives false ones. Judge events only on a real neck recording |
 | `MAX30009 NOT FOUND` / part ID 0x00 or 0xFF | Run `python hw_check.py`. 1.8 V on J1 pin 3; MCU board ribbon unplugged; SDO through TXB0104 with VCCA = 1.8 V, VCCB = 3.3 V, OE tied to 1.8 V; SCK 23, MOSI 22, MISO 21, CS 7 |
 | An app does not open from its shortcut | Use the `(console)` launcher in `gui/` to see the error, or read `gui/gui_error.log` |
 | PLL falls back to internal clock | Y1 powered (1.8 V rail); R11 fitted; otherwise it still works with ~±2 % frequency error (internal oscillator) |
@@ -704,7 +884,6 @@ this test.
 | GUI can't find device | Bluetooth on; only one GUI connected at a time; device advertising (LED off = waiting) |
 | Lines break often | Increase buffer time (fewer, larger packets) or move closer |
 | `ModuleNotFoundError: No module named 'PyQt5'` (or numpy, bleak, ...) | The GUI's Python packages aren't installed for the Python you ran. In the `gui` folder: `python -m pip install --user -r requirements.txt`, then `python run_gui.py` |
-| XIAO boots into download mode | Unplug D9 (MISO) during reset (strapping pin) |
 
 ---
 
@@ -772,3 +951,34 @@ this test.
   (SCK 23, MOSI 22, MISO 21 through the TXB0104 with VCCA 1.8 V, VCCB 3.3 V,
   OE tied to 1.8 V; CS 7). Removed the old launcher aliases
   (`Make desktop shortcut.bat`, `Open NeckBioZ GUI*.bat`). README updated to match.
+- **2026-12-02 v1.2.0:** BioZ fixed and verified on a 2R1C load (see "BioZ
+  bench test"). Root cause of the wrong readings (about 1570 Ω / -9.5° at every
+  frequency, calibration out of range, stream stalls): unreliable SPI reads on
+  SDO through the TXB0104 (23-50 % wrong at 1-4 MHz). Changes:
+  `BIOZ_SPI_HZ` 1 MHz to 200 kHz; BioZ Config 1 written from a stored copy
+  instead of read-modify-write in `start()` / `stop()`; FIFO counts above 256
+  rejected; 1 s stream watchdog; new `SPIHZ` command. BioZ behaviour: OFF at
+  boot, no automatic calibration or sweep; `SWEEP` refused while OFF (GUI shows
+  "Turn BioZ ON first"); pending sweep dropped on `BIOZ ON`; after `BIOZ ON`
+  the stream runs continuously regardless of the Demo/Use scheduler, motion or
+  PPG. Result: all four sweep frequencies within 2 % of the expected values,
+  200 s stream with sweeps every 30 s had no gaps except the ~9.5 s sweeps.
+- **2026-12-02 v1.2.1:** Firmware: BioZ bad-sample rejection. Each FIFO word's
+  tag is checked (I 0x1, Q 0x2, marker 0xE; anything else dropped), I/Q order
+  is enforced with resync on the next I, and the 50 kHz stream gets a
+  median-of-3 filter before the 4-pair average. Rejected words are counted
+  (`STATUS` → `bioz_bad_words`). SPI clock comparison 200 vs 100 kHz recorded;
+  200 kHz kept. GUI: apnea and hypopnea minimum duration 10 s → 20 s
+  (project choice; AASM is 10 s) so a sweep pause cannot look like an event.
+  Removed the `ESP32_C3` bench sketch and its README references, and the two
+  broken `.venv` folders (the launchers now use the Python on PATH).
+  Verified on the 2R1C: CAL + 120 s stream with one sweep, 0 rejected words,
+  no gaps except the 9.5 s sweep, 50 kHz 339.8 Ω / -23.0° (expected 337.9 /
+  -23.8, +0.6 %), 100 kHz +1.0 %, 200 kHz 0.0 %, 5 kHz -2.0 %.
+- **2026-12-02 v1.2.2:** GUI: sweeps shown live. Each sweep's stream pause is
+  shaded and labelled "sweep N" on the live BioZ plots (Home, Raw, Computed),
+  a star marks the sweep's 50 kHz value on the 50 kHz trace, and a new
+  "Latest sweep" panel on Home plots |Z| and phase vs frequency (newest plus
+  3 faded) with hover values and a table. Code: `plots.SweepMarks`,
+  `plots.LatestSweepPanel`, `DataStore.sweep_span`; sweep points now keep their
+  time. The CSV already stored sweep rows; unchanged.

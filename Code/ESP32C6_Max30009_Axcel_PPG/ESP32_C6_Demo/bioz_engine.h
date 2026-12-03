@@ -110,6 +110,7 @@ class BiozEngine {
   bool busy() const { return qLen_ > 0 || phase_ == Phase::Settle || phase_ == Phase::Collect; }
   const BiozCal &cal(uint8_t f) const { return cal_[f]; }
   bool electrodeOff() const { return electrodeOff_; }
+  uint32_t badWords() const { return badWords_; }   // rejected FIFO words since boot
 
   // ------------------------------------------------------------- service ---
   // Call every loop iteration. Reads the FIFO and advances the job queue.
@@ -135,20 +136,38 @@ class BiozEngine {
     float srHz = Max30009::sampleHz(chip_->freqIdx());
     // Each I/Q pair is 2 words. The newest pair was sampled "now"; earlier ones
     // are spaced 1/SR apart. Count the pairs first to back-date their times.
+    // Bad-sample rejection (a rare wrong SPI read can corrupt a word):
+    //  - only tags I (0x1), Q (0x2) and marker (0xE) are valid; any other tag
+    //    (including 0xF "invalid data") is dropped and counted;
+    //  - words must alternate I, Q. A Q with no I before it is dropped; an I
+    //    followed by another I drops the first one (resync to the newest I).
     uint16_t pairs = 0;
     for (uint16_t k = 0; k < n; k++) if (Max30009::tagOf(fifo_[k]) == Max30009::TAG_Q) pairs++;
     uint16_t pairIdx = 0;
     for (uint16_t k = 0; k < n; k++) {
       uint8_t tag = Max30009::tagOf(fifo_[k]);
-      if (tag == Max30009::TAG_I) { pendI_ = Max30009::valueOf(fifo_[k]); havePendI_ = true; }
-      else if (tag == Max30009::TAG_Q && havePendI_) {
+      if (tag == Max30009::TAG_I) {
+        if (havePendI_) badWords_++;                 // previous I never got its Q
+        pendI_ = Max30009::valueOf(fifo_[k]); havePendI_ = true;
+      } else if (tag == Max30009::TAG_Q) {
+        if (!havePendI_) { badWords_++; continue; }  // Q without an I: out of order
         int32_t q = Max30009::valueOf(fifo_[k]);
-        uint32_t t = nowMs - (uint32_t)((pairs - 1 - pairIdx) * 1000.0f / srHz);
+        uint32_t t = nowMs - (uint32_t)((pairs - 1 - min<uint16_t>(pairIdx, pairs - 1)) * 1000.0f / srHz);
         pairIdx++;
         havePendI_ = false;
         handlePair(t, (float)pendI_, (float)q);
+      } else if (tag != Max30009::TAG_MARKER) {
+        badWords_++;                                 // not a valid tag
       }
-      // other tags (markers, invalid) are ignored
+    }
+    if (pairs > 0) lastDataMs_ = nowMs;
+
+    // Stream watchdog: the chip makes ~195 pairs/s, so 1 s without any means the
+    // conversion stopped (e.g. a register write lost on the SPI link). Restart it.
+    if (phase_ == Phase::Stream && nowMs - lastDataMs_ > 1000) {
+      log("BioZ: no stream data for 1 s, restarting the 50 kHz stream");
+      beginStream(nowMs);
+      return;
     }
 
     // 3) Phase timing.
@@ -182,13 +201,19 @@ class BiozEngine {
   uint8_t qHead_ = 0, qLen_ = 0;
   Job job_{Kind::None, 0};
   Phase phase_ = Phase::Idle;
-  uint32_t phaseStart_ = 0, lastLeadCheck_ = 0;
+  uint32_t phaseStart_ = 0, lastLeadCheck_ = 0, lastDataMs_ = 0;
   bool wantStream_ = false, sweepQueued_ = false, calRunning_ = false, electrodeOff_ = false;
   uint16_t sweepId_ = 0, avgN_ = 4;
 
   int32_t pendI_ = 0; bool havePendI_ = false;
   double sumI_ = 0, sumQ_ = 0; uint32_t sumN_ = 0;          // job averaging
   double strI_ = 0, strQ_ = 0; uint16_t strN_ = 0;          // stream averaging
+  float medI_[3] = {0, 0, 0}, medQ_[3] = {0, 0, 0};          // stream median-of-3 history
+  uint8_t medK_ = 0, medN_ = 0;
+  uint32_t badWords_ = 0;                                   // FIFO words rejected since boot
+  static float median3(float a, float b, float c) {
+    return max(min(a, b), min(max(a, b), c));
+  }
 
   // Calibration scratch (Ohm) and results
   float offI_[8], offQ_[8], inI_[8], inQ_[8];
@@ -203,11 +228,25 @@ class BiozEngine {
     chip_->stop();
     if (!chip_->setFrequency(freq)) log("BioZ: PLL did not lock");
     chip_->start(s);
-    if (chip_->currentClamped()) log("BioZ: current was limited by the chip's safety table");
+    if (chip_->currentClamped()) {
+      // Wrote V_CURRENT_RUN to BioZ Cfg 3 but read something else back. If only
+      // the VDRV_MAG [5:4] / IDRV_RGE [3:2] fields changed, the chip's own
+      // current-vs-frequency safety limit lowered the current. If any other bit
+      // changed, the SPI read (or the write) went wrong, not the chip.
+      const uint8_t rb = chip_->cfg3Readback();
+      const bool onlyCurrentBits = ((rb ^ mx::V_CURRENT_RUN) & 0xC3) == 0;
+      char m[110];
+      snprintf(m, sizeof(m), "BioZ %.0f kHz: drive current reg wrote 0x%02X, read 0x%02X (%s)",
+               Max30009::freqHz(freq) / 1000.0f, mx::V_CURRENT_RUN, rb,
+               onlyCurrentBits ? "chip safety limit lowered the current" : "looks like an SPI error");
+      log(m);
+    }
     havePendI_ = false;
     strI_ = strQ_ = 0; strN_ = 0;
+    medN_ = 0; medK_ = 0;
     phase_ = Phase::Settle;
     phaseStart_ = nowMs;
+    lastDataMs_ = nowMs;
   }
 
   void beginStream(uint32_t nowMs) {
@@ -227,6 +266,13 @@ class BiozEngine {
   void handlePair(uint32_t t, float i, float q) {
     if (phase_ == Phase::Collect) { sumI_ += i; sumQ_ += q; sumN_++; }
     else if (phase_ == Phase::Stream) {
+      // Median of the last 3 raw pairs (I and Q separately) before averaging:
+      // one corrupted value is replaced by its neighbours instead of becoming
+      // a spike. Breathing and pulse are far slower than 195 pairs/s, so the
+      // signal itself is unchanged.
+      medI_[medK_] = i; medQ_[medK_] = q; medK_ = (medK_ + 1) % 3;
+      if (medN_ < 3) medN_++;
+      if (medN_ == 3) { i = median3(medI_[0], medI_[1], medI_[2]); q = median3(medQ_[0], medQ_[1], medQ_[2]); }
       strI_ += i; strQ_ += q;
       if (++strN_ >= avgN_) {
         if (onStreamSample) onStreamSample(t, BIOZ_PRIMARY_FREQ, (float)(strI_ / strN_), (float)(strQ_ / strN_));
@@ -281,7 +327,15 @@ class BiozEngine {
     c.qPhDeg = atanf((-qCalQuad) / (-qCalIn)) * 180.0f / PI;
     c.valid = isfinite(c.iCoef) && isfinite(c.qCoef) && c.iCoef > 0.2f && c.qCoef > 0.2f &&
               c.iCoef < 5.0f && c.qCoef < 5.0f;
-    if (!c.valid) log("BioZ: calibration result out of range at one frequency");
+    if (!c.valid) {
+      // The coefficients compare the measured on-chip resistor with its known
+      // value (rcal), so 1.0 is ideal. The electrodes / external load are
+      // switched out during calibration and do not affect this check.
+      char m[110];
+      snprintf(m, sizeof(m), "BioZ cal %.0f kHz out of range: Icoef=%.3f Qcoef=%.3f (ok 0.2-5)",
+               Max30009::freqHz(f) / 1000.0f, c.iCoef, c.qCoef);
+      log(m);
+    }
     if (onCal) onCal(nowMs, f, c, rcal);
   }
 

@@ -193,23 +193,25 @@ EQ: dict[str, dict] = {
               (r"Q", "peak quality; HR hidden if 2 or below", "2")],
         does='Filters the infrared light signal to the heartbeat band and reports the strongest rhythm as beats per minute.',
         why="The pulse is the strongest rhythm in the infrared light after removing drift and noise.",
-        src="processing.py: ppg_hr_spo2", used="Raw PPG estimates, Compensated 3, Calibration"),
+        src="processing.py: ppg_hr_spo2", used="Raw PPG estimates, Compensated 3"),
     "spo2": dict(
         title="SpO2 from raw PPG (ratio of ratios), calibrated or not",
         eqs=[r"R=\frac{\sigma(\mathrm{red}_{AC})/\mu(\mathrm{red})}{\sigma(\mathrm{IR}_{AC})/\mu(\mathrm{IR})}",
-             r"\mathrm{SpO_2}=\mathrm{clip}(A-B\,R,\ 0,\ 100)",
-             r"\mathrm{new\ calibration:}\ B=25,\ A=\mathrm{median}_i\left(\mathrm{SpO_2^{finger}}_i+25R_i\right)"],
+             r"\mathrm{SpO_2}=\mathrm{clip}(A-B\,R+C\,R^2,\ 0,\ 100)",
+             r"\mathrm{Maxim\ MAX30102:}\ 94.845+30.354\,R-45.060\,R^2",
+             r"\mathrm{Run\ calibration:}\ A_{new}=A+\left(\mathrm{SpO_2^{ref}}-\overline{\mathrm{SpO_2}(R_i)}\right)"],
         vars=[(r"\sigma(\cdot_{AC})", "size of the pulsing part (std after 0.7-3.5 Hz band-pass)", "counts"),
               (r"\mu(\cdot)", "steady part (mean light level)", "counts"),
-              (r"A,\ B", "line chosen in the Home SpO2 dropdown; uncalibrated = 110, 25", ""),
-              (r"n", "paired finger-oximeter readings used (1 is enough)", ""),
-              (r"\mathrm{RMSE}", "fit error vs finger oximeter, shown under the dropdown", "%")],
-        does='Compares how much the red and infrared light pulse (ratio R) and turns R into an SpO2 estimate with the selected calibration line.',
+              (r"A,\ B,\ C", "curve chosen in the SpO2 dropdown; textbook = 110, 25, 0", ""),
+              (r"R_i", "R of each good 10 s window in the 60 s run (motion, low perfusion, no clear beat rejected)", ""),
+              (r"\mathrm{SpO_2^{ref}}", "finger oximeter reading, or 97 % assumed when blank", "%")],
+        does='Compares how much the red and infrared light pulse (ratio R) and turns R into an SpO2 estimate with the selected calibration curve.',
         why="Oxygenated blood absorbs red and infrared differently, so the pulse ratio tracks SpO2 "
-            "(Webster 1997). A calibration keeps the slope 25 and fits A to finger readings, removing this "
-            "placement's constant bias; the slope stays uncalibrated. It reads 100 whenever R < (A-100)/25, so "
-            "recalibrate after moving the sensor. The Calibration tab always shows raw.",
-        src="processing.py: ppg_hr_spo2, spo2_offset_calibration; spo2_cal.py; tab_calibration.py",
+            "(Webster 1997). The Maxim curve is the MAX30102 reference-firmware curve (Maxim RD117, also in the "
+            "SparkFun library). Run calibration keeps the selected curve's shape (B, C) and moves A so the mean "
+            "of the good windows equals the reference: it removes this placement's constant bias, not slope "
+            "error. Recalibrate after moving the sensor.",
+        src="processing.py: ppg_hr_spo2, spo2_curve, ppg_window_quality, spo2_offset_fit; spo2_cal.py; spo2_run.py",
         used="Home tile, Raw PPG estimates, Compensated 3/5, events"),
     "nlms": dict(
         title="Motion-artifact cancellation (NLMS)",
@@ -236,13 +238,14 @@ EQ: dict[str, dict] = {
     "events": dict(
         title="Apnea / hypopnea candidates",
         eqs=[r"\rho(t)=\frac{A(t)}{\mathrm{median}_{120\,s}(A)}",
-             r"\mathrm{Apnea}:\ \rho<0.1\ \mathrm{for}\geq 10\,s",
-             r"\mathrm{Hypopnea}:\ \rho<0.7\ \mathrm{for}\geq 10\,s\ \wedge\ \Delta\mathrm{SpO_2}\geq 3\%",
+             r"\mathrm{Apnea}:\ \rho<0.1\ \mathrm{for}\geq 20\,s",
+             r"\mathrm{Hypopnea}:\ \rho<0.7\ \mathrm{for}\geq 20\,s\ \wedge\ \Delta\mathrm{SpO_2}\geq 3\%",
              r"\Delta\mathrm{SpO_2}=\max(\mathrm{SpO_2^{pre\,120\,s}})-\min(\mathrm{SpO_2^{event+30\,s}})"],
         vars=[(r"\rho", "breath amplitude relative to the last 2 min", ""),
               (r"0.1,\ 0.7", "90 % and 30 % amplitude drop (AASM)", ""),
               (r"\mathrm{hypopnea?}", "amplitude rule met but no SpO2 to confirm", "")],
-        does='Flags stretches of 10 s or more where breathing depth drops sharply compared with the last 2 minutes.',
+        does='Flags stretches of 20 s or more where breathing depth drops sharply compared with the last 2 minutes '
+             '(AASM uses 10 s; 20 s here so a ~9.5 s BioZ sweep pause cannot look like an event).',
         why="Rules adapted from the AASM manual (Berry et al. 2012) for airflow; neck impedance is "
             "an unvalidated proxy, so this is screening only.",
         src="processing.py: detect_breathing_events", used="Compensated 5, Home events tile"),

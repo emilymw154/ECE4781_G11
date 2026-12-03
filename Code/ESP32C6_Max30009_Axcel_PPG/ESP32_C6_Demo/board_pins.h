@@ -1,8 +1,8 @@
 // =============================================================================
 //  board_pins.h  -  ESP32_C6_Demo: DFRobot Beetle ESP32-C6 (the real wearable)
 //
-//  This is the ONLY file that differs from the ESP32_C3 sketch. All other
-//  files in the two sketch folders are identical copies.
+//  All pin numbers live here. (The old ESP32_C3 bench sketch, which differed
+//  only in this file, was removed on 2026-12-02.)
 //  Arduino IDE board: Tools > Board > esp32 > "DFRobot Beetle ESP32-C6"
 // =============================================================================
 #pragma once

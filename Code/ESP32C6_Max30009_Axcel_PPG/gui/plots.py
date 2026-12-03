@@ -104,6 +104,125 @@ class Regions:
             self.items.append(r)
 
 
+SWEEP_BRUSH = (148, 103, 189, 45)     # light purple: stream paused for a sweep
+SWEEP_COLOR = "#7b4fa6"
+
+
+class SweepMarks:
+    """Sweeps on a live time plot: the stream gap each sweep made is shaded and
+    labelled "sweep N", and (optionally) the sweep's own point at the streaming
+    frequency is drawn as a star on the live trace, so the sweep result is seen
+    in the same units as the trace around it.
+
+    key: which sweep-point value to mark ("r", "mag", or None for shading only).
+    """
+
+    def __init__(self, plot, key=None, keep=20):
+        self.plot, self.key, self.keep = plot, key, keep
+        self.items = []
+        self.sig = None
+        self.star = None
+        if key:
+            self.star = pg.ScatterPlotItem(size=13, symbol="star", brush=pg.mkBrush(SWEEP_COLOR),
+                                           pen=pg.mkPen("w", width=0.8), hoverable=True,
+                                           tip=lambda x, y, data: data)
+            self.star.setZValue(20)
+            plot.addItem(self.star)
+
+    def update(self, store, primary_idx):
+        sweeps = store.sweeps[-self.keep:]
+        spans = [store.sweep_span(sw) for sw in sweeps]
+        sig = tuple((sw.get("id"), sp) for sw, sp in zip(sweeps, spans))
+        if sig == self.sig:
+            return
+        self.sig = sig
+        for it in self.items:
+            self.plot.removeItem(it)
+        self.items = []
+        xs, ys, tips = [], [], []
+        for sw, sp in zip(sweeps, spans):
+            if sp is None:
+                continue
+            reg = pg.LinearRegionItem(values=sp, movable=False, brush=pg.mkBrush(*SWEEP_BRUSH), pen=pg.mkPen(None))
+            reg.setZValue(-10)
+            line = pg.InfiniteLine(pos=sp[0], angle=90, movable=False, pen=pg.mkPen(SWEEP_COLOR, width=1),
+                                   label=f"sweep {sw.get('id', '')}",
+                                   labelOpts=dict(position=0.92, color=SWEEP_COLOR, anchors=[(0, 0.5), (0, 0.5)]))
+            for it in (reg, line):
+                self.plot.addItem(it)
+                self.items.append(it)
+            p = sw["points"].get(primary_idx)
+            if self.key and p is not None and np.isfinite(p.get(self.key, np.nan)):
+                xs.append(p["t"])
+                ys.append(p[self.key])
+                tips.append(f"sweep {sw.get('id', '')} at {p['f'] / 1000:.0f} kHz\n"
+                            f"|Z| {p['mag']:.1f} Ohm, phase {p['ph']:.1f} deg\nR {p['r']:.1f}, X {p['x']:.1f} Ohm")
+        if self.star is not None:
+            self.star.setData(x=xs, y=ys, data=tips)
+
+
+class LatestSweepPanel(QtWidgets.QWidget):
+    """Small live panel: |Z| and phase vs frequency (log axis) for the newest
+    sweep (dark), with the previous ones faded. Hover a point for its values;
+    the table below lists the newest sweep. Updates when a sweep finishes."""
+
+    def __init__(self, store, history=4):
+        super().__init__()
+        self.store, self.history = store, history
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+        self.title = label("Latest sweep: none yet (press Sweep now)", bold=True)
+        v.addWidget(self.title)
+        self.p_mag = make_plot("|Z| vs frequency", "|Z|", "Ohm", clock=False)
+        self.p_ph = make_plot("Phase vs frequency", "phase (deg)", clock=False)
+        ticks = [[(np.log10(k), str(k)) for k in (5, 10, 20, 50, 100, 200)], []]
+        for p in (self.p_mag, self.p_ph):
+            p.setLabel("bottom", "frequency (kHz)")
+            p.getAxis("bottom").setTicks(ticks)
+            p.getAxis("left").setWidth(48)
+            p.setMinimumHeight(110)
+            v.addWidget(p, 1)
+        self.p_ph.setXLink(self.p_mag)
+        self.table = QtWidgets.QLabel("")
+        self.table.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.table.setStyleSheet("font-family: Consolas, monospace; font-size: 8pt;")
+        v.addWidget(self.table)
+        self.items = []
+        store.sweep_done.connect(lambda _sw: self.redraw())
+
+    def redraw(self):
+        for p in (self.p_mag, self.p_ph):
+            p.clear()
+        self.items = []
+        hist = self.store.sweeps[-self.history:]
+        if not hist:
+            return
+        for k, sw in enumerate(hist):
+            newest = k == len(hist) - 1
+            pts = [sw["points"][i] for i in sorted(sw["points"])]
+            lf = np.log10([p["f"] / 1000 for p in pts])
+            a = 255 if newest else int(40 + 120 * (k + 1) / len(hist))
+            col = (31, 119, 180, a) if newest else (120, 120, 120, a)
+            for plot, key in ((self.p_mag, "mag"), (self.p_ph, "ph")):
+                y = [p[key] for p in pts]
+                plot.plot(lf, y, pen=pg.mkPen(col, width=2 if newest else 1))
+                sc = pg.ScatterPlotItem(x=lf, y=y, size=8 if newest else 5, brush=pg.mkBrush(col),
+                                        pen=pg.mkPen(None), hoverable=True, tip=lambda x, y, data: data,
+                                        data=[f"sweep {sw.get('id', '')}  {p['f'] / 1000:.0f} kHz\n"
+                                              f"|Z| {p['mag']:.1f} Ohm  phase {p['ph']:.2f} deg" for p in pts])
+                plot.addItem(sc)
+                self.items.append(sc)
+        sw = hist[-1]
+        self.title.setText(f"Latest sweep: sweep {sw.get('id', '')} at "
+                           f"{datetime.fromtimestamp(sw['t']).strftime('%H:%M:%S')}")
+        rows = ["  f kHz   |Z| Ohm   phase"]
+        for i in sorted(sw["points"]):
+            p = sw["points"][i]
+            rows.append(f"{p['f'] / 1000:6.0f} {p['mag']:9.1f} {p['ph']:7.1f}")
+        self.table.setText("\n".join(rows))
+
+
 def label(text, bold=False, size=None, color=None):
     lab = QtWidgets.QLabel(text)
     f = lab.font()

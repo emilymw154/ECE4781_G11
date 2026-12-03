@@ -1,6 +1,6 @@
 """
 simulator.py - a fake NeckBioZ device for testing the GUI with no hardware
-(for example on the XIAO ESP32-C3 bench setup, or with nothing plugged in).
+(for example with nothing plugged in).
 
 It produces the SAME binary packets as the firmware (it uses the builders in
 protocol.py), answers the same text commands, and runs the same motion

@@ -294,6 +294,7 @@ class DataStore(QtCore.QObject):
         # SpO2 = A - B R; chosen on the Home tab (110, 25 = uncalibrated)
         self.spo2_a = getattr(self, "spo2_a", P.SPO2_A_DEFAULT)
         self.spo2_b = getattr(self, "spo2_b", P.SPO2_B)
+        self.spo2_c = getattr(self, "spo2_c", 0.0)     # quadratic term (0 = line)
         self.spo2_cal_name = getattr(self, "spo2_cal_name", "No calibration (textbook 110 - 25 R)")
         self._last_trend = 0.0
         self._last_events = 0.0
@@ -308,7 +309,7 @@ class DataStore(QtCore.QObject):
             ("neck_length", cm(self.neck_len_cm)),
             ("neck_circumference", cm(self.neck_circ_cm)),
             ("spo2_calibration", self.spo2_cal_name),
-            ("spo2_equation", f"SpO2 = {self.spo2_a:.3f} - {self.spo2_b:g} R"),
+            ("spo2_equation", f"SpO2 = {self.spo2_a:.3f} - {self.spo2_b:g} R + {self.spo2_c:g} R^2"),
             ("firmware", info.fw if info else "unknown (not connected yet)"),
             ("max30009_part_id", f"0x{info.part_id:02X}" if info else "unknown"),
             ("bioz_freqs_khz", ", ".join(f"{f / 1000:.1f}" for f in info.freqs_hz) if info else "unknown"),
@@ -333,20 +334,20 @@ class DataStore(QtCore.QObject):
         self._row(time.time(), None, "log",
                   note=f"neck size L={self.neck_len_cm:.1f} cm C={self.neck_circ_cm:.1f} cm (NFV, Gavrilovic 2015)")
 
-    def set_spo2_model(self, a: float, b: float, name: str):
-        """Use SpO2 = a - b R from now on AND re-compute every raw-PPG SpO2
-        already in memory, so plots and events show one consistent calibration."""
-        self.spo2_a, self.spo2_b, self.spo2_cal_name = float(a), float(b), name
+    def set_spo2_model(self, a: float, b: float, name: str, c: float = 0.0):
+        """Use SpO2 = a - b R + c R^2 from now on AND re-compute every raw-PPG
+        SpO2 already in memory, so plots and events show one consistent calibration."""
+        self.spo2_a, self.spo2_b, self.spo2_c, self.spo2_cal_name = float(a), float(b), float(c), name
         r = np.asarray(self.vitals_r, float)
         if len(r):
-            new = np.clip(self.spo2_a - self.spo2_b * r, 0, 100)
+            new = np.clip(P.spo2_curve(r, self.spo2_a, self.spo2_b, self.spo2_c), 0, 100)
             old = np.asarray(self.spo2, float)
             self.spo2 = list(np.where(np.isfinite(r), new, old))
             if np.isfinite(r[-1]):
                 self.latest["spo2"] = round(float(new[-1]))
-                self.latest["spo2_raw"] = float(self.spo2_a - self.spo2_b * r[-1])
+                self.latest["spo2_raw"] = float(P.spo2_curve(r[-1], self.spo2_a, self.spo2_b, self.spo2_c))
         self._row(time.time(), None, "log",
-                  note=f"SpO2 calibration '{name}': SpO2 = {self.spo2_a:.3f} - {self.spo2_b:g} R")
+                  note=f"SpO2 calibration '{name}': SpO2 = {self.spo2_a:.3f} - {self.spo2_b:g} R + {self.spo2_c:g} R^2")
 
     def recompute_derived(self):
         """Re-apply current settings (neck size) to the latest values now,
@@ -539,7 +540,7 @@ class DataStore(QtCore.QObject):
         t = self.to_unix(h.t_ms)
         io, qo, r, x, mag, ph = self._z(d["freq_idx"], d["i"], d["q"])
         acc = self._sweep_acc.setdefault(d["sweep_id"], dict(t=t, points={}))
-        acc["points"][d["freq_idx"]] = dict(f=d["freq_hz"], r=r, x=x, mag=mag, ph=ph, n=d["n"])
+        acc["points"][d["freq_idx"]] = dict(f=d["freq_hz"], r=r, x=x, mag=mag, ph=ph, n=d["n"], t=t)
         self._row(t, h.t_ms, "sweep", bioz_freq_hz=f"{d['freq_hz']:.0f}", bioz_i_counts=f"{d['i']:.2f}",
                   bioz_q_counts=f"{d['q']:.2f}", z_real_ohm=f"{r:.4f}", z_imag_ohm=f"{x:.4f}",
                   z_mag_ohm=f"{mag:.4f}", z_phase_deg=f"{ph:.3f}",
@@ -558,6 +559,27 @@ class DataStore(QtCore.QObject):
                     self.latest["ecw"] = sw["ecw"]
             self.sweeps.append(sw)
             self.sweep_done.emit(sw)
+
+    def sweep_span(self, sw):
+        """(start, end) in Unix s of the gap a sweep made in the 50 kHz stream:
+        last stream sample before the first sweep point was measured, to the
+        first stream sample after the last point. Falls back to estimates
+        (2.2 s per point, 0.8 s to restart) until the stream data is there."""
+        if "span" in sw:
+            return sw["span"]
+        ts = [p["t"] for p in sw["points"].values() if "t" in p]
+        if not ts:
+            return None
+        first, last = min(ts), max(ts)
+        t0 = first - 2.2
+        before = self.bioz.arr("t", since=first - 15, until=first)
+        if len(before):
+            t0 = float(before[-1])
+        after = self.bioz.arr("t", since=last, until=last + 15)
+        if len(after):
+            sw["span"] = (t0, float(after[0]))        # resolved: cache it
+            return sw["span"]
+        return t0, last + 0.8
 
     # ---------------------------------------------------------- computed --
     def compute(self):
@@ -608,12 +630,13 @@ class DataStore(QtCore.QObject):
             fs = 1.0 / np.median(np.diff(tp))
             hr, spo2, ratio = P.ppg_hr_spo2(self.ppg.arr("red", since=t_end - 10),
                                             self.ppg.arr("ir", since=t_end - 10), fs,
-                                            spo2_a=self.spo2_a, spo2_b=self.spo2_b, return_ratio=True)
+                                            spo2_a=self.spo2_a, spo2_b=self.spo2_b, spo2_c=self.spo2_c,
+                                            return_ratio=True)
             self.latest["hr"] = None if np.isnan(hr) else round(hr)
             self.latest["spo2"] = None if np.isnan(spo2) else round(spo2)
             # unclipped A - B R: shows when a calibration puts every reading above 100 %
             self.latest["spo2_r"] = ratio
-            self.latest["spo2_raw"] = self.spo2_a - self.spo2_b * ratio
+            self.latest["spo2_raw"] = P.spo2_curve(ratio, self.spo2_a, self.spo2_b, self.spo2_c)
             self.vitals_t.append(t_end)
             self.vitals_r.append(ratio)
             self.hr.append(hr)

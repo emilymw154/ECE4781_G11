@@ -36,6 +36,8 @@ class Scheduler {
   bool wantBioz() const { return state_ != REC_IDLE; }
   bool wantPpg() const  { return state_ != REC_IDLE; }
   bool wantSweep() { bool w = sweepDue_; sweepDue_ = false; return w; }
+  // Drop a pending sweep and restart the sweep-period timer (used on BIOZ ON).
+  void clearSweep(uint32_t nowMs) { sweepDue_ = false; lastSweepMs_ = nowMs; }
   RecState state() const { return state_; }
   bool accelTriggered() const { return state_ == REC_TRIGGERED; }
 

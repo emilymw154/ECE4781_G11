@@ -18,7 +18,8 @@ import pyqtgraph as pg
 from PyQt5 import QtCore, QtWidgets
 
 from equations import beside
-from plots import C, PauseHistory, Regions, curve, in_window, make_plot, pause_box, set_curve, window_combo
+from plots import (C, PauseHistory, Regions, SweepMarks, curve, in_window, make_plot, pause_box, set_curve,
+                   window_combo)
 
 
 class RawTab(QtWidgets.QWidget):
@@ -82,6 +83,7 @@ class RawTab(QtWidgets.QWidget):
                 plot.setXLink(self.p_acc)
 
         self.gap_regions = [Regions(p) for p in self.plots]
+        self.sweep_marks = [SweepMarks(self.p_bz), SweepMarks(self.p_bq)]   # shaded sweep gaps on I and Q
         self._n_gaps = -1
 
     def refresh(self):
@@ -96,6 +98,8 @@ class RawTab(QtWidgets.QWidget):
         tb, i, q = st.bioz.cols("t", "i", "q", since=since)
         set_curve(self.c_i, tb, i)
         set_curve(self.c_q, tb, q)
+        for m in self.sweep_marks:
+            m.update(st, st.info.primary_idx if st.info else 1)
         tp, red, ir = st.ppg.cols("t", "red", "ir", since=since)
         if len(tp):          # raw MAX30102
             set_curve(self.c_red, tp, red)
