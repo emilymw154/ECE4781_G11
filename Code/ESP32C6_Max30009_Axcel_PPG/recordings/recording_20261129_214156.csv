@@ -1,0 +1,12 @@
+unix_time,iso_time,device_ms,row_type,mode,rec_state,accel_triggered,ax_mg,ay_mg,az_mg,motion_rms_mg,hr_bpm,spo2_pct,ppg_red,ppg_ir,bioz_freq_hz,bioz_i_counts,bioz_q_counts,z_real_ohm,z_imag_ohm,z_mag_ohm,z_phase_deg,cal_valid,breath_rate_bpm,breath_source,posture,tilt_deg,events_total,nfv_change_pct,ecw_index,note
+1796006516.864,2026-11-29T21:41:56.863,15045,log,Demo,Demo,0,,,,,,,,,,,,,,,,,,,,,,,,"INFO fw=1.0.0 part=0xFF bist_err=0 freqs=[5000, 49984, 99968, 199936]"
+1796006516.866,2026-11-29T21:41:56.865,15047,cal,Demo,Demo,0,,,,,,,,,5000.0,,,,,,,0,,,,,,,,rcal=600.00 Ioff=0.000 Qoff=0.000 Icoef=1.00000 Qcoef=1.00000 Iph=0.000 Qph=0.000
+1796006516.868,2026-11-29T21:41:56.867,15049,cal,Demo,Demo,0,,,,,,,,,49984.0,,,,,,,0,,,,,,,,rcal=600.00 Ioff=0.000 Qoff=0.000 Icoef=1.00000 Qcoef=1.00000 Iph=0.000 Qph=0.000
+1796006516.880,2026-11-29T21:41:56.879,15061,cal,Demo,Demo,0,,,,,,,,,99968.0,,,,,,,0,,,,,,,,rcal=600.00 Ioff=0.000 Qoff=0.000 Icoef=1.00000 Qcoef=1.00000 Iph=0.000 Qph=0.000
+1796006516.881,2026-11-29T21:41:56.881,15064,cal,Demo,Demo,0,,,,,,,,,199936.0,,,,,,,0,,,,,,,,rcal=600.00 Ioff=0.000 Qoff=0.000 Icoef=1.00000 Qcoef=1.00000 Iph=0.000 Qph=0.000
+1796006541.696,2026-11-29T21:42:21.696,39879,log,Demo,Demo,0,,,,,,,,,,,,,,,,,,,,,,,,OK MODE USE
+1796006541.699,2026-11-29T21:42:21.699,39882,status,Use,Idle,0,,,,0,,,,,,,,,,,,,,,,,,,,flags=0x1000 buffer=500ms rate=50Hz thr=25mg
+1796006541.817,2026-11-29T21:42:21.817,40000,status,Use,Scheduled,0,,,,0,,,,,,,,,,,,,,,,,,,,flags=0x1000 buffer=500ms rate=50Hz thr=25mg
+1796006543.978,2026-11-29T21:42:23.978,42161,log,Use,Scheduled,0,,,,,,,,,,,,,,,,,,,,,,,,OK MODE DEMO
+1796006543.980,2026-11-29T21:42:23.980,42163,status,Demo,Demo,0,,,,0,,,,,,,,,,,,,,,,,,,,flags=0x1000 buffer=500ms rate=50Hz thr=25mg
+1796006546.795,2026-11-29T21:42:26.795,44978,log,Demo,Demo,0,,,,,,,,,,,,,,,,,,,,,,,,BioZ not found
