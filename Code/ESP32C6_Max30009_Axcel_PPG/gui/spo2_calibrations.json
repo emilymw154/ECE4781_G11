@@ -40,5 +40,61 @@
     "c": 0.0,
     "base": "No calibration (textbook 110 - 25 R)",
     "offset": 33.947
+  },
+  {
+    "name": "Emily12_4",
+    "a": 115.606,
+    "b": 25.0,
+    "n": 24,
+    "rmse": null,
+    "spo2_range": "96 %",
+    "r_range": "0.68-0.91",
+    "created": "2026-12-04 15:48",
+    "note": "Run calibration: 24 of 26 10 s windows kept, median R 0.768 (spread 8 %), perfusion 0.039 %, HR 75. Rejected: motion 1.",
+    "c": 0.0,
+    "base": "No calibration (textbook 110 - 25 R)",
+    "offset": 5.606
+  },
+  {
+    "name": "Textbook + offset, 2026-12-04 16:27, ref 97",
+    "a": 202.715,
+    "b": 25.0,
+    "n": 20,
+    "rmse": null,
+    "spo2_range": "97 %",
+    "r_range": "4.02-4.61",
+    "created": "2026-12-04 16:27",
+    "note": "Run calibration: 20 of 26 10 s windows kept, median R 4.188 (spread 4 %), perfusion 0.189 %, HR 70. ",
+    "c": 0.0,
+    "base": "No calibration (textbook 110 - 25 R)",
+    "offset": 92.715
+  },
+  {
+    "name": "4",
+    "a": 165.936,
+    "b": 25.0,
+    "n": 18,
+    "rmse": null,
+    "spo2_range": "97 %",
+    "r_range": "2.32-2.95",
+    "created": "2026-12-04 16:37",
+    "note": "Run calibration: 18 of 26 10 s windows kept, median R 2.864 (spread 2 %), perfusion 0.316 %, HR 70. Rejected: no clear heartbeat 2, red/IR disagree 1.",
+    "c": 0.0,
+    "base": "No calibration (textbook 110 - 25 R)",
+    "offset": 55.936
+  },
+  {
+    "name": "good_5_03",
+    "a": 113.401,
+    "b": 25.0,
+    "n": 25,
+    "rmse": null,
+    "spo2_range": "97 %",
+    "r_range": "0.56-0.75",
+    "created": "2026-12-04 17:03",
+    "note": "Run calibration: 25 of 26 10 s windows kept, median R 0.655 (spread 8 %), perfusion 0.053 %, HR 70. Rejected: motion 1.",
+    "c": 0.0,
+    "base": "No calibration (textbook 110 - 25 R)",
+    "offset": 3.401
   }
 ]
